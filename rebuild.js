@@ -4794,6 +4794,12 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     try { links = root.querySelectorAll(".commentarea .md a[href], .commentarea .usertext-body a[href]"); } catch (e) { return; }
     for (const a of links) {
       if (a.dataset.orrMedia) continue;
+      // A preview this put in carries its own link to the same post ("open on Bluesky
+      // instead", then the card's "View on Bluesky"; Twitter/X, Giphy and Imgur too). This
+      // runs again over the whole page whenever more comments load, and expanded that link
+      // as well: a preview inside the preview, one level deeper per load (issue #35,
+      // r/spacex's Starship thread).
+      if (a.closest(".orr-inline-media")) continue;
       if (a.querySelector("img, video")) continue; // already shows its media inline
       const href = a.getAttribute("href") || "";
       const ext = externalMediaExpando(href);
