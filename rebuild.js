@@ -1684,10 +1684,19 @@
 
   function fetchMe() {
     if (mePromise) return mePromise;
-    mePromise = redditFetch(location.origin + "/api/me.json")
+    // (the old site's minute spent: don't spend a request on a refusal — ask when it's over)
+    const out = oldSiteOut();
+    mePromise = (out ? Promise.resolve(null) : redditFetch(location.origin + "/api/me.json"))
       // A hiccup (rate limit, server error, network) isn't "logged out": keep who we
       // knew you were rather than hiding every account button until the next page.
-      .then((r) => (r.ok ? r.json() : meCached && (r.status === 429 || r.status >= 500) ? meCached : null))
+      .then((r) => {
+        if (r && r.ok) return r.json();
+        if (out || (r && (r.status === 429 || r.status >= 500))) {
+          if (!meCached) askMeAgain(); // not known yet: ask again when Reddit lets us
+          return meCached || null;
+        }
+        return null;
+      })
       .then((j) => {
         meCached = j && (j.name || (j.data && j.data.name)) ? j : null;
         applyLoginState();
@@ -1698,6 +1707,25 @@
         return meCached;
       });
     return mePromise;
+  }
+  // Who you are wasn't known when the page was built (Reddit refused me.json for now): the page
+  // shows logged out. Ask again once the old site's minute is over (a few times at most), and
+  // put the account header and buttons back when it answers.
+  let meRetryTimer = null, meRetries = 0;
+  function askMeAgain() {
+    if (meRetryTimer || meRetries >= 3) return;
+    meRetries++;
+    const s = rlState.api;
+    const wait = Math.min(Math.max(s.resetAt - nowMsNow(), 5000), 70000) + 1000;
+    meRetryTimer = setTimeout(() => {
+      meRetryTimer = null;
+      mePromise = null;
+      fetchMe().then((me) => {
+        if (!me || !active) return;
+        patchHeader();
+        applyLoginState(document);
+      });
+    }, wait);
   }
 
   // Re-render just the userbar once me.json resolves; idempotent.
@@ -1735,7 +1763,7 @@
   function retryAfterOf(res) {
     try {
       const ra = res.headers.get("retry-after");
-      if (ra) { const n = parseInt(ra, 10); if (!isNaN(n)) return n; }
+      if (ra) { const n = parseInt(ra, 10); if (n > 0) return n; } // (Reddit sends "0": then the reset says)
       const reset = res.headers.get("x-ratelimit-reset");
       if (reset) { const n = parseInt(reset, 10); if (!isNaN(n)) return n; }
     } catch (e) {
@@ -1744,34 +1772,73 @@
     return 0;
   }
 
-  // Global post-429 cooldown: after Reddit rate-limits us, remember it and grow
-  // the minimum gap enforced before EVERY subsequent API call, so we stop
-  // hammering. The gap escalates on repeated 429s and resets after a quiet spell.
+  // Reddit counts requests per minute on two sides, separately, and every answer says how many
+  // are left (x-ratelimit-remaining / -reset, seen 2026-12-01): the OLD site — its API (.json,
+  // /api/…) and old reddit's own pages (/r/a+b/) — allows 100 a minute; NEW Reddit's pages and
+  // partials (a thread's page, /svc/shreddit/…) 225. Logged in, the add-on reads the old site,
+  // and once its 100 were spent Reddit refused everything there (429) until the minute was over
+  // while the new site still answered: an r/nyc thread fell back to new Reddit that way
+  // (me.json, the thread's .json and the sub's old page all 429). So per side:
+  //  - a cooldown after a 429 (calls spaced out, the gap growing on repeated 429s and dropped
+  //    after a quiet spell) — a 429 from one side no longer slows the other;
+  //  - what's left of the minute (left, until resetAt): automatic extras (loading more
+  //    comments, a sub's old page / look, its about + rules) stop while a side is low
+  //    (RL_RESERVE), keeping the rest for pages and clicks; once the old side is out
+  //    (oldSiteOut), pages are built from new Reddit's HTML instead of .json (noJson), as
+  //    they are logged out.
   const DEFAULT_FETCH_OPTS = { credentials: "include", headers: { Accept: "application/json" } };
   const RL_STEP = 4000;    // first gap after a 429
   const RL_CAP = 20000;    // never space calls more than this
   const RL_DECAY = 90000;  // no 429 for this long → drop back to full speed
-  let rlGap = 0;           // current min ms between reddit API calls
-  let rlNextAt = 0;        // earliest timestamp the next call may run
-  let rlLast429 = 0;       // remembered time of the most recent 429
-  function noteRateLimit(retryAfterSec) {
-    const now = nowMsNow();
-    rlLast429 = now;
-    rlGap = Math.min(Math.max(rlGap ? rlGap * 2 : RL_STEP, (retryAfterSec || 0) * 1000), RL_CAP);
-    rlNextAt = now + rlGap;
-    try { api.storage.local.set({ rl429: { at: now, gap: rlGap } }); } catch (e) {} // survive reloads
+  const RL_RESERVE = { api: 30, site: 50 }; // of each minute's requests, kept from automatic extras
+  const RL_KEYS = { api: "rl429", site: "rl429site" }; // (storage: a cooldown survives a reload)
+  const rlState = { api: rlSideState(), site: rlSideState() };
+  function rlSideState() { return { gap: 0, nextAt: 0, last429: 0, left: null, resetAt: 0 }; }
+  let rlLast429 = 0;       // the most recent 429 on either side (automatic loads pause after one)
+  function rlSideOf(url) {
+    let p = "";
+    try { p = new URL(url, location.origin).pathname; } catch (e) { return "api"; }
+    return /\.json$|^\/api\/|^\/r\/[^/]+\+[^/]/.test(p) ? "api" : "site";
   }
-  async function rlWait() {
-    if (rlGap && nowMsNow() - rlLast429 > RL_DECAY) { rlGap = 0; rlNextAt = 0; } // quiet → reset
+  function noteRateLimit(retryAfterSec, side) {
+    const sd = side || "api";
+    const s = rlState[sd];
     const now = nowMsNow();
-    if (rlNextAt > now) await sleep(rlNextAt - now);
-    if (rlGap) rlNextAt = nowMsNow() + rlGap; // reserve the next slot so calls stay spaced
+    s.last429 = rlLast429 = now;
+    s.gap = Math.min(Math.max(s.gap ? s.gap * 2 : RL_STEP, (retryAfterSec || 0) * 1000), RL_CAP);
+    s.nextAt = now + s.gap;
+    s.left = 0; // (out until Reddit's minute is over; no hint → a minute)
+    s.resetAt = now + Math.min(retryAfterSec > 0 ? retryAfterSec : 60, 600) * 1000;
+    try { api.storage.local.set({ [RL_KEYS[sd]]: { at: now, gap: s.gap, until: s.resetAt } }); } catch (e) {} // survive reloads
+  }
+  function noteBudget(res, side) {
+    let left, reset;
+    try { left = parseFloat(res.headers.get("x-ratelimit-remaining")); reset = parseFloat(res.headers.get("x-ratelimit-reset")); } catch (e) { return; }
+    if (!isFinite(left) || !isFinite(reset)) return;
+    const s = rlState[side];
+    s.left = left;
+    s.resetAt = nowMsNow() + Math.min(Math.max(reset, 0), 600) * 1000;
+  }
+  function sideLeft(side) { const s = rlState[side]; return s.left != null && nowMsNow() < s.resetAt ? s.left : Infinity; }
+  function sideLow(side) { return sideLeft(side) < RL_RESERVE[side]; }
+  function oldSiteOut() { return sideLeft("api") < 1; }
+  function oldSiteLow() { return sideLow("api"); }
+  async function rlWait(side) {
+    const s = rlState[side];
+    if (s.gap && nowMsNow() - s.last429 > RL_DECAY) { s.gap = 0; s.nextAt = 0; } // quiet → reset
+    const now = nowMsNow();
+    if (s.nextAt > now) await sleep(s.nextAt - now);
+    if (s.gap) s.nextAt = nowMsNow() + s.gap; // reserve the next slot so calls stay spaced
   }
   async function redditFetch(url, opts) {
-    await rlWait();
+    const side = rlSideOf(url);
+    await rlWait(side);
     const o = opts || DEFAULT_FETCH_OPTS;
     const res = await fetch(url, o);
-    if (res && res.status === 429) noteRateLimit(retryAfterOf(res));
+    if (res) {
+      noteBudget(res, side);
+      if (res.status === 429) noteRateLimit(retryAfterOf(res), side);
+    }
     return res;
   }
 
@@ -3442,9 +3509,9 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       : location.origin + "/r/" + sm[1] + "/about.json?raw_json=1";
     // Logged out, about.json is blocked: Reddit's own small hover-card partials carry
     // the same basics (see hoverPartial); failing that, show the name + actions.
-    const j = jsonBlocked ? null : await fetchJsonCached(url);
+    const j = noJson() ? null : await fetchJsonCached(url);
     let d = j && j.data;
-    if (!d && !jsonBlocked) return;
+    if (!d && !noJson()) return;
     if (!d) {
       const h = await hoverPartial(um ? "user" : "sub", um ? um[1] : sm[1]);
       if (h && um) d = { name: h.name, link_karma: h.postKarma, comment_karma: h.commentKarma, created_utc: h.created };
@@ -4306,7 +4373,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     });
   }
   function peekHtmlFor(thing) {
-    if (!jsonBlocked || thing.querySelector(".expando")) return Promise.resolve(peekFromRow(thing));
+    if (!noJson() || thing.querySelector(".expando")) return Promise.resolve(peekFromRow(thing));
     const p = postOnlyCached(thing.getAttribute("data-permalink") || "");
     return p ? p.then((d) => postPeekHtml(postPeekParts(d)), () => postPeekHtml(null)) : Promise.resolve(postPeekHtml(null));
   }
@@ -5336,6 +5403,9 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   // the extension doesn't know the difference.
 
   let jsonBlocked = false; // a .json call was network-blocked on this page → go straight to HTML
+  // No .json for now: logged out (Reddit blocks it), or the old site's requests for this minute
+  // are spent (see oldSiteOut) — read new Reddit's HTML, as logged out, until they're back.
+  function noJson() { return jsonBlocked || oldSiteOut(); }
 
   // Reddit's network-security block is a 403 *HTML* page; a genuine API 403
   // (private/quarantined sub) comes back as JSON and must still surface as-is.
@@ -6042,12 +6112,13 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   }
 
   async function fetchSearch(route, params) {
-    if (!jsonBlocked) {
+    if (!noJson()) {
       const url = searchJsonUrl(route, params);
       const hit = cache.get(url);
       if (hit && Date.now() - hit.t < CACHE_TTL) return hit.json;
       const res = await redditFetch(url);
       if (!isJsonBlock(res)) {
+        if (res.status === 429) return fetchSearchHtml(route, params); // (the old site's minute is spent)
         if (!res.ok) {
           const err = new Error("HTTP " + res.status);
           err.status = res.status;
@@ -6333,19 +6404,23 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   }
 
   async function fetchListing(route, params) {
-    if (jsonBlocked) return fetchListingHtml(route, params);
+    if (noJson()) return fetchListingHtml(route, params);
     const url = jsonUrlFor(route, params);
     const hit = cache.get(url);
     if (hit && Date.now() - hit.t < CACHE_TTL) return hit.json;
-    const res = await redditFetch(url);
+    const res = await redditFetch(url).catch(() => null);
     if (isJsonBlock(res)) {
       jsonBlocked = true;
       return fetchListingHtml(route, params);
     }
-    if (!res.ok) {
-      const err = new Error("HTTP " + res.status);
-      err.status = res.status;
-      err.retryAfter = retryAfterOf(res);
+    if (!res || !res.ok) {
+      const err = new Error("HTTP " + (res ? res.status : 0));
+      err.status = res ? res.status : 0;
+      err.retryAfter = res ? retryAfterOf(res) : 0;
+      // Refused for now (429: the old site's minute is spent) or a hiccup: new Reddit's
+      // HTML of the same page usually still answers. (Not every page has one — a user's
+      // multireddit doesn't — and then the caller retries as before.)
+      if (isTransient(err.status)) { try { return await fetchListingHtml(route, params); } catch (e) { /* none: retry */ } }
       throw err;
     }
     const json = await res.json();
@@ -6501,6 +6576,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
 
   async function fetchAboutRules(sub) {
     if (jsonBlocked) return { about: null, rules: null }; // logged-out: these .json calls would just 403
+    if (oldSiteLow()) return { about: null, rules: null }; // (extras: the old site's minute is nearly spent)
     const key = sub.toLowerCase();
     const hit = aboutCache.get(key);
     if (hit && Date.now() - hit.t < ABOUT_TTL) return hit.v;
@@ -6542,8 +6618,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     }
     if (!v) return;
     let html = v && v.about && v.about.data ? buildSidebar(v.about, v.rules) : "";
-    if (!html && jsonBlocked) {
-      const rail = await fetchRail(sub); // logged out: about.json is blocked
+    if (!html && (jsonBlocked || oldSiteLow())) {
+      const rail = await fetchRail(sub); // logged out: about.json is blocked (or the old site's minute is spent)
       if (rail) html = buildRailSidebar(rail);
     }
     if (html && side && side.isConnected) { side.insertAdjacentHTML("beforeend", html); linkifyEmails(side); }
@@ -6554,6 +6630,9 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   function fetchOldSub(sub) {
     const key = sub.toLowerCase();
     if (oldSubCache.has(key)) return oldSubCache.get(key);
+    // An extra on the old site (its own page for the sub): not while its minute is nearly spent
+    // (the sidebar is new Reddit's then, and the look the one remembered, if any).
+    if (oldSiteLow()) return Promise.resolve(null);
     const p = (async () => {
       const get = (name) => redditFetch(location.origin + "/r/" + encodeURIComponent(name) + "+" + encodeURIComponent(name) + "/",
         { credentials: "include", headers: { Accept: "text/html" } });
@@ -6701,7 +6780,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         t = (r && r["orrSubTheme:" + key]) || null;
         if (t) storedLooks.add(key);
       } catch (e) { /* no storage: from the network */ }
-      if (!t && !rateLimitedLately()) { // (after a 429, the page's own fetch goes first)
+      if (!t && !rateLimitedLately() && !oldSiteLow()) { // (after a 429, or the old site's minute nearly spent, the page's own fetch goes first)
         const old = await fetchOldSub((/^\/r\/([A-Za-z0-9_]+)/.exec(pathname) || [])[1] || key); // (its capitals as written)
         if (old) t = lookOf(old, await fetchSubCss(old.css));
       }
@@ -6881,15 +6960,20 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (firstLoad) watchdog = setTimeout(() => { if (!active) unhideGuard(); }, 15000);
     let data;
     try {
-      if (jsonBlocked) {
+      if (noJson()) {
         data = await fetchCommentsHtml(url.pathname, sort, cr.commentId);
       } else {
         const q = new URLSearchParams({ raw_json: "1", limit: "200" });
         if (sort) q.set("sort", sort);
         const jsonUrl = location.origin + url.pathname.replace(/\/$/, "") + "/.json?" + q.toString();
-        const res = await redditFetch(jsonUrl);
+        const res = await redditFetch(jsonUrl).catch(() => null);
         if (isJsonBlock(res)) {
           jsonBlocked = true;
+          data = await fetchCommentsHtml(url.pathname, sort, cr.commentId);
+        } else if (!res || isTransient(res.status)) {
+          // Refused for now (429: the old site's minute is spent) or a hiccup. This used to
+          // show new Reddit's page at once; the thread's own page (new Reddit's HTML, what a
+          // logged-out visit reads) usually still answers.
           data = await fetchCommentsHtml(url.pathname, sort, cr.commentId);
         } else {
           if (!res.ok) {
@@ -6949,7 +7033,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (firstLoad) watchdog = setTimeout(() => { if (!active) unhideGuard(); }, 8000);
     let json;
     try {
-      if (jsonBlocked) {
+      if (noJson()) {
         json = await fetchUserHtml(ur, sort, t, params.after);
       } else {
         const q = new URLSearchParams({ raw_json: "1", limit: "25" });
@@ -6960,10 +7044,12 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
           q.set("count", params.count || "25");
         }
         const jsonUrl = location.origin + ur.basePath + "/.json?" + q.toString();
-        const res = await redditFetch(jsonUrl);
+        const res = await redditFetch(jsonUrl).catch(() => null);
         if (isJsonBlock(res)) {
           jsonBlocked = true; // logged out → Reddit's profile feed partials
           json = await fetchUserHtml(ur, sort, t, params.after);
+        } else if (!res || isTransient(res.status)) {
+          json = await fetchUserHtml(ur, sort, t, params.after); // (refused for now: see loadComments)
         } else {
           if (!res.ok) {
             const e = new Error("HTTP " + res.status);
@@ -7007,7 +7093,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     setupInfinite(
       async (after, count) => {
         let j2;
-        if (jsonBlocked) {
+        if (noJson()) {
           j2 = await fetchUserHtml(ur, sort, t, after);
         } else {
           const q = new URLSearchParams({ raw_json: "1", limit: "25", after, count: String(count) });
@@ -7039,7 +7125,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const side = document.querySelector(".side"); // this page's — a later nav swaps the body
     try {
       let about = null;
-      if (jsonBlocked) {
+      if (noJson()) {
         // logged out: about.json is blocked; the user hover-card partial has the same basics
         const h = await hoverPartial("user", name);
         if (h) about = { data: { name: h.name || name, link_karma: h.postKarma, comment_karma: h.commentKarma, created_utc: h.created } };
@@ -7084,7 +7170,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (watchdog) clearTimeout(watchdog);
     await ensureCss();
     // (logged out, a "t3_…" after can't be followed: that's page 1 again)
-    const startCount = params.after && (!jsonBlocked || isPartialPath(params.after)) ? parseInt(params.count || "25", 10) || 0 : 0;
+    const startCount = params.after && (!noJson() || isPartialPath(params.after)) ? parseInt(params.count || "25", 10) || 0 : 0;
     active = true; // before replaceBody(): see loadListing's comment on why
     replaceBody(buildSearchPage(json, { route, params, startCount, me: meCached }), (params.q ? params.q + " — " : "") + "search — old reddit");
     unhideGuard();
@@ -7198,7 +7284,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         const j = await res.json();
         const errs = (j && j.json && j.json.errors) || [];
         // morechildren sometimes returns 200 with a RATELIMIT error body.
-        if (errs.some((x) => Array.isArray(x) && /RATELIMIT/i.test(String(x[0])))) { status = 429; noteRateLimit(retryAfter); }
+        if (errs.some((x) => Array.isArray(x) && /RATELIMIT/i.test(String(x[0])))) { status = 429; noteRateLimit(retryAfter, "api"); }
         else things = (j && j.json && j.json.data && j.json.data.things) || [];
       }
     } catch (e) {
@@ -7540,6 +7626,13 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   const PRIME = "prime"; // handleMore's `auto` for these
   const PRIME_WAIT = 2000; // ms the comments may wait for them
   const PRIME_MAX = 12; // requests at most (in rounds: replies put in can bring more stubs onto the screen)
+  // An automatic "load more" whose side's minute is nearly spent waits for a click instead (see
+  // RL_RESERVE): logged in, each is an old-site request (morechildren), as are the pages. A
+  // stub from new Reddit's HTML (data-partial) is a new-site one.
+  function moreSide(a) { return a.hasAttribute("data-partial") ? "site" : "api"; }
+  function autoHeld(a) { return sideLow(moreSide(a)); }
+  // what an automatic load may still spend of that side's minute (Infinity: not known yet)
+  function autoSpare(a) { return Math.max(0, Math.floor(sideLeft(moreSide(a)) - RL_RESERVE[moreSide(a)])); }
   // y: the top of the screen the thread opens at (afterRender's restore on Back; else scrollY)
   async function primeFirstScreen(y) {
     const area = document.querySelector(".commentarea");
@@ -7550,7 +7643,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const tried = new Set();
     const onScreen = () => Array.from(tree.querySelectorAll(".child a.orr-more[data-partial], .child a.orr-more[data-children]"))
       .filter((a) => {
-        if (tried.has(a) || a.dataset.orrLoading || a.dataset.orrNoAuto) return false;
+        if (tried.has(a) || a.dataset.orrLoading || a.dataset.orrNoAuto || autoHeld(a)) return false;
         const r = a.getBoundingClientRect();
         const at = r.top + window.scrollY;
         return r.height > 0 && at >= top && at < bottom;
@@ -7562,7 +7655,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     area.classList.add("orr-priming");
     try {
       while (stubs.length && left > 0 && nowMsNow() < deadline && !rateLimitedLately()) {
-        stubs = stubs.slice(0, left);
+        stubs = stubs.slice(0, Math.min(left, autoSpare(stubs[0])));
+        if (!stubs.length) break;
         left -= stubs.length;
         stubs.forEach((a) => tried.add(a));
         const all = Promise.all(stubs.map((a) => Promise.resolve(handleMore(a, PRIME)).catch(() => {})));
@@ -7596,7 +7690,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     try {
       while (replyMoreRun === gen && infiniteCommentsOn && !rateLimitedLately()) { // (after a 429: left for a click)
         const el = replyStubsAhead()[0];
-        if (!el) break;
+        if (!el || autoHeld(el)) break; // (its side's minute nearly spent: left for a click, or the next scroll)
         await handleMore(el, AHEAD);
         // didn't load and isn't retrying or held: a lasting failure — don't ask again by itself
         if (el.isConnected && !el.dataset.orrLoading && !heldMore.has(el)) el.dataset.orrNoAuto = "1";
@@ -7616,7 +7710,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       commentMoreObserver = new IntersectionObserver(
         (entries) => {
           for (const en of entries) {
-            if (en.isIntersecting && infiniteCommentsOn) {
+            if (en.isIntersecting && infiniteCommentsOn && !autoHeld(en.target)) {
               commentMoreObserver.unobserve(en.target);
               handleMore(en.target, true);
             }
@@ -8295,7 +8389,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     });
   }
   async function checkCommentBlock(sub) {
-    if (!sub || jsonBlocked) return;
+    if (!sub || noJson()) return;
     await fetchMe();
     if (!myName()) return;
     let v = null;
@@ -9049,12 +9143,17 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     videoVolume = typeof _ui.videoVolume === "number" ? _ui.videoVolume : null;
     applyLayoutVars(_ui); // content width / font size sliders
     try { // restore a recent rate-limit cooldown so a reload doesn't immediately hammer Reddit
-      const rls = await api.storage.local.get({ rl429: null });
-      if (rls.rl429 && nowMsNow() - rls.rl429.at < RL_DECAY) {
-        rlLast429 = rls.rl429.at;
-        rlGap = Math.min(rls.rl429.gap || 0, RL_CAP);
-        rlNextAt = nowMsNow() + Math.min(rlGap, 5000); // brief hold on the first post-reload call
-      }
+      const rls = await api.storage.local.get({ rl429: null, rl429site: null });
+      ["api", "site"].forEach((side) => {
+        const v = rls[RL_KEYS[side]];
+        if (!v || !(nowMsNow() - v.at < RL_DECAY)) return;
+        const s = rlState[side];
+        s.last429 = v.at;
+        rlLast429 = Math.max(rlLast429, v.at);
+        s.gap = Math.min(v.gap || 0, RL_CAP);
+        s.nextAt = nowMsNow() + Math.min(s.gap, 5000); // brief hold on that side's first post-reload call
+        if (v.until > nowMsNow()) { s.left = 0; s.resetAt = v.until; } // (still out: pages go by HTML at once)
+      });
     } catch (e) {}
     if (isRebuiltRoute(new URL(location.href))) dropChallenge();
     const url = new URL(location.href);
