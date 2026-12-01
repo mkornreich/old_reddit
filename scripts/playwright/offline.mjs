@@ -211,6 +211,33 @@ console.log("\ncomment video:", JSON.stringify(cvid));
 check("a comment's video: just its link (played inline), not Reddit's error text, poster copy or app link",
   /<a href="https:\/\/v\.redd\.it\/388hingdengh1">/.test(cvid.body) && !/went wrong|View in app|onelink|<img/i.test(cvid.body) && /a reply/.test(String(cvid.reply)), cvid.body);
 check("logged in, a comment's video link plays inline (other reddit links stay links)", JSON.stringify(cvid.marked) === JSON.stringify(["1", ""]), JSON.stringify(cvid.marked));
+// A comment link's preview carries its own link to the same post ("open on Bluesky instead";
+// once allowed, the card's "View on Bluesky"). The comment-link scan runs again over the page
+// after every load and used to preview that link too: a preview inside the preview, one level
+// deeper per load (issue #35, r/spacex's Starship thread: 9 previews became 532).
+const nest = await page.evaluate(() => {
+  const R = globalThis.ORR_REBUILD;
+  const area = document.createElement("div");
+  area.className = "commentarea";
+  area.innerHTML = '<div class="md"><p><a href="https://bsky.app/profile/nasaspaceflight.com/post/3abc">NSF</a> ' +
+    '<a href="https://x.com/someone/status/123">ViX</a> <a href="https://imgur.com/a/AbC12">album</a></p></div>';
+  document.body.appendChild(area);
+  const counts = [];
+  for (let i = 0; i < 3; i++) { R.expandCommentMedia(document); counts.push(area.querySelectorAll(".orr-inline-media").length); }
+  // previews allowed: the gate becomes a card with its own "View on Bluesky ↗" link
+  const gate = area.querySelector(".orr-inline-media .orr-embed-gate");
+  const card = document.createElement("div");
+  card.className = "expando-container orr-oembed orr-oembed-quote";
+  card.innerHTML = '<div class="orr-oembed-text">post</div><a class="orr-oembed-link" href="https://bsky.app/profile/nasaspaceflight.com/post/3abc">View on Bluesky ↗</a>';
+  gate.replaceWith(card);
+  for (let i = 0; i < 2; i++) { R.expandCommentMedia(document); counts.push(area.querySelectorAll(".orr-inline-media").length); }
+  const nested = area.querySelectorAll(".orr-inline-media .orr-inline-media").length;
+  area.remove();
+  return { counts, nested };
+});
+console.log("\npreview nesting:", JSON.stringify(nest));
+check("a comment link's preview is never previewed again inside itself (gate or card, scanned again after loads)",
+  JSON.stringify(nest.counts) === JSON.stringify([3, 3, 3, 3, 3]) && nest.nested === 0, JSON.stringify(nest));
 // Email addresses: Reddit's own mailto: links survive cleanMd (they used to lose their href —
 // blue text that went nowhere), plain-text addresses get linked, the preview links them too.
 const mail = await page.evaluate(() => {
