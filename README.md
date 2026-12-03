@@ -32,7 +32,12 @@ What it does:
 - **Night mode** — dark theme (off by default, toggle in the popup).
 - **Filters** — hide posts by subreddit / user / domain / title keyword (Options).
 - **User tags & hover cards** — colored labels on users; hover a name or subreddit
-  for a quick info card.
+  for a quick info card. On a subreddit (or a combined `r/a+b`), hover its name at the
+  top to make the sort you're looking at its default ("make **top (past week)** the
+  default sort", with undo).
+- **Uncluttered pictures and videos** — a picture's download button and a video's
+  controls show only while the pointer is over it (or the video has keyboard focus; a tap
+  on a touch screen).
 - **Hover previews** — hover an image post's link to see its picture; in search
   results, hover a result's picture or title to read the post (its text, picture
   and where a link post points) without opening it.
