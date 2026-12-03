@@ -117,28 +117,10 @@
 
   <label class="orr-row">
     <span class="orr-row-text">
-      <span class="orr-row-title">Hide already-read posts</span>
-      <span class="orr-row-sub">Remove posts whose comments you've opened</span>
-    </span>
-    <input type="checkbox" id="hideRead">
-    <span class="orr-switch" aria-hidden="true"></span>
-  </label>
-
-  <label class="orr-row">
-    <span class="orr-row-text">
       <span class="orr-row-title">Auto-collapse bot comments</span>
       <span class="orr-row-sub">Collapse AutoModerator and *-bot comments</span>
     </span>
     <input type="checkbox" id="autoCollapseBots">
-    <span class="orr-switch" aria-hidden="true"></span>
-  </label>
-
-  <label class="orr-row">
-    <span class="orr-row-text">
-      <span class="orr-row-title">Fold read comment threads</span>
-      <span class="orr-row-sub">On revisits, grey comments you've seen and collapse threads with nothing new</span>
-    </span>
-    <input type="checkbox" id="foldReadComments">
     <span class="orr-switch" aria-hidden="true"></span>
   </label>
 
@@ -177,6 +159,39 @@
     <input type="checkbox" id="dyslexia">
     <span class="orr-switch" aria-hidden="true"></span>
   </label>
+
+  <section class="orr-filters">
+    <h2>Read threads</h2>
+    <p class="orr-filters-hint">Threads whose comments you've opened count as read: their titles grey out, and listings show "N new" when comments were added since.</p>
+    <label class="orr-row">
+      <span class="orr-row-text">
+        <span class="orr-row-title">Hide already-read posts</span>
+        <span class="orr-row-sub">Remove posts whose comments you've opened</span>
+      </span>
+      <input type="checkbox" id="hideRead">
+      <span class="orr-switch" aria-hidden="true"></span>
+    </label>
+    <label class="orr-row">
+      <span class="orr-row-text">
+        <span class="orr-row-title">Fold read comment threads</span>
+        <span class="orr-row-sub">On revisits, grey comments you've seen and collapse threads with nothing new</span>
+      </span>
+      <input type="checkbox" id="foldReadComments">
+      <span class="orr-switch" aria-hidden="true"></span>
+    </label>
+    <label class="orr-row">
+      <span class="orr-row-text">
+        <span class="orr-row-title">Keep read thread data</span>
+        <span class="orr-row-sub">Determines whether information about which threads you've read (and their comment counts, for "N new") is forgotten when the browser closes. Off (default): read data is deleted when the browser closes. On: keep it on this device beyond the browser session. Clearing the browser's history or site data does not delete it; use "Clear read thread data" below.</span>
+      </span>
+      <input type="checkbox" id="keepReadData">
+      <span class="orr-switch" aria-hidden="true"></span>
+    </label>
+    <div class="orr-data-btns">
+      <button type="button" id="clear-read-btn" class="orr-btn">Clear read thread data…</button>
+    </div>
+    <p class="orr-filters-hint" id="clear-read-status" role="status"></p>
+  </section>
 
   <section class="orr-filters">
     <h2>Filters — hide posts matching…</h2>

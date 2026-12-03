@@ -16,7 +16,7 @@
     autoCollapseBots: "autoCollapseBots", compact: "compactView", nightAuto: "nightAuto",
     highContrast: "highContrast", dyslexia: "dyslexiaFont", hoverPreview: "hoverPreview",
     expandImages: "expandImages", fixedThumbnails: "fixedThumbnails", foldReadComments: "foldReadComments",
-    trackRecentSubs: "trackRecentSubs", subredditStyle: "subredditStyle",
+    trackRecentSubs: "trackRecentSubs", subredditStyle: "subredditStyle", keepReadData: "keepReadData",
   };
 
   // Filter lists / advanced (options page only).
@@ -62,6 +62,7 @@
       // turning recent-sub tracking off also forgets the list already collected
       if (id === "trackRecentSubs" && !el.checked) patch.recentSubs = [];
       update(patch);
+      if (id === "keepReadData") moveReadRecords(el.checked);
     });
   });
 
@@ -259,6 +260,45 @@
         if (statusEl) statusEl.textContent = "Import failed: " + ((e && e.message) || "invalid file");
       } finally {
         importFile.value = "";
+      }
+    });
+  }
+
+  // ---- read-thread records: "Keep read thread data" and "Clear read thread data" (options page) ----
+  // Which threads and posts you've read (+ comment counts for "N new"): kept on disk when
+  // logged in or opted in, else in the browser session's memory. This page can reach both,
+  // so it moves/clears them itself, right away; orrReadsMoved tells open Reddit tabs to
+  // re-read theirs (rebuild.js), so they can't write the old entries back.
+  const READ_KEYS = ["threadVisits", "visitedPosts"];
+  async function moveReadRecords(keep) {
+    if (!api.storage.session) return;
+    try {
+      const nulls = { threadVisits: null, visitedPosts: null };
+      const [l, s] = await Promise.all([api.storage.local.get(nulls), api.storage.session.get(nulls)]);
+      const items = {};
+      READ_KEYS.forEach((k) => { items[k] = Object.assign({}, l[k] || {}, s[k] || {}); }); // (the session's are newer)
+      if (keep) { // onto the disk
+        await api.storage.local.set(items);
+        await api.storage.session.remove(READ_KEYS);
+      } else { // off the disk: gone when the browser closes
+        await api.storage.session.set(items);
+        await api.storage.local.remove(READ_KEYS);
+      }
+      await api.storage.local.set({ orrReadsMoved: Date.now() });
+    } catch (e) { /* the content script's own writes still go to the right place from now on */ }
+  }
+  const clearReadBtn = document.getElementById("clear-read-btn");
+  const clearReadStatus = document.getElementById("clear-read-status");
+  if (clearReadBtn) {
+    clearReadBtn.addEventListener("click", async () => {
+      if (!window.confirm("Delete the record of which threads and posts you've read (and their comment counts for \"N new\")? This can't be undone.")) return;
+      try {
+        await api.storage.local.remove(READ_KEYS);
+        if (api.storage.session) await api.storage.session.remove(READ_KEYS);
+        await api.storage.local.set({ orrReadsMoved: Date.now() });
+        if (clearReadStatus) clearReadStatus.textContent = "Read thread data cleared. Reload open Reddit tabs to see it.";
+      } catch (e) {
+        if (clearReadStatus) clearReadStatus.textContent = "Couldn't clear: " + ((e && e.message) || e);
       }
     });
   }

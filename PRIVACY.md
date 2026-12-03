@@ -42,6 +42,15 @@ the "over 18?" question.
   logged-out browsing is written to disk. (Records an earlier version saved while you
   were logged out are moved there the first time the extension sees you logged out,
   so they're gone at the end of that session.)
+- **Exception, only if you opt in:** with **Keep read thread data** on (Options → Read
+  threads), the threads and posts you've opened while logged out (with their comment
+  counts) are kept in `storage.local` too, so "N new" and read marks survive closing
+  the browser. Turning it off moves them back into the session's memory, so they're
+  gone when the browser closes.
+
+**Clear read thread data** (Options → Read threads) deletes the record of the threads
+and posts you've read, with their comment counts, from both places at once, whether
+they were saved while logged in or out.
 
 Your browser's "clear history / data on exit" setting doesn't touch extension
 storage. You can clear all of it at any time by removing the extension.
