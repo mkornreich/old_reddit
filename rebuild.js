@@ -3912,6 +3912,26 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       const to = e.relatedTarget;
       const area = v.closest(".orr-video-wrap") || v;
       if (to && (to === area || area.contains(to))) return; // still over it
+      if (tabFocus && area.contains(document.activeElement)) return; // (keyboard focus keeps them)
+      v.controls = false;
+    }, true);
+    // Keyboard: the video keeps a place in the Tab order (hideVideoControls; a <video> without
+    // controls has none in Chrome), and its controls show while it has focus — Space plays it.
+    // (Chrome puts that focus inside the video's own controls: the video is the active element
+    // but matches neither :focus nor :focus-visible — so whether focus came by Tab is tracked.)
+    let tabFocus = false;
+    document.addEventListener("keydown", (e) => { if (e.key === "Tab") tabFocus = true; }, true);
+    document.addEventListener("pointerdown", () => { tabFocus = false; }, true);
+    document.addEventListener("focusin", (e) => {
+      const v = hoverVideo(e.target);
+      if (v && !v.controls) v.controls = true;
+    }, true);
+    document.addEventListener("focusout", (e) => {
+      const v = hoverVideo(e.target);
+      if (!v || document.fullscreenElement === v || v.matches(":hover")) return;
+      const to = e.relatedTarget;
+      const area = v.closest(".orr-video-wrap") || v;
+      if (to && (to === area || area.contains(to))) return; // focus stays on it
       v.controls = false;
     }, true);
     // touch screens have no hover: a tap shows them
@@ -5141,6 +5161,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const root = scope && scope.querySelectorAll ? scope : document;
     root.querySelectorAll("video[controls]:not([data-orr-hc])").forEach((v) => {
       v.dataset.orrHc = "1";
+      if (!v.hasAttribute("tabindex")) v.setAttribute("tabindex", "0"); // (still reachable with Tab: see the focus listeners)
       if (!v.matches(":hover")) v.controls = false;
     });
   }
