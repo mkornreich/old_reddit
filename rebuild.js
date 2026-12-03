@@ -1681,6 +1681,7 @@
   // Logged-in identity for the header (fetched once).
   let mePromise = null;
   let meCached; // undefined = not fetched, null = logged out, object = raw me.json
+  let meSure = false; // Reddit said who you are (or that you're logged out) — not just refused for now
 
   function fetchMe() {
     if (mePromise) return mePromise;
@@ -1690,11 +1691,12 @@
       // A hiccup (rate limit, server error, network) isn't "logged out": keep who we
       // knew you were rather than hiding every account button until the next page.
       .then((r) => {
-        if (r && r.ok) return r.json();
+        if (r && r.ok) { meSure = true; return r.json(); }
         if (out || (r && (r.status === 429 || r.status >= 500))) {
           if (!meCached) askMeAgain(); // not known yet: ask again when Reddit lets us
           return meCached || null;
         }
+        if (r && (r.status === 401 || r.status === 403)) meSure = true; // (logged out: Reddit refuses its .json then)
         return null;
       })
       .then((j) => {
@@ -1726,6 +1728,135 @@
         applyLoginState(document);
       });
     }, wait);
+  }
+
+  // ---- What the add-on writes down as you read: kept only when you're logged in ----
+  // Threads you opened (and their comment counts: "N new"), posts you opened, comments you
+  // collapsed, recent subreddits, each subreddit's comment sort, subreddits' looks, the
+  // over-18 answer. Logged in, these go in the add-on's own storage and are kept, as before.
+  // Logged out they live only in the browser session's memory (storage.session), gone when
+  // the browser closes: a user whose browser clears all history and data on exit found them
+  // still there (2026-12-03) — a browser never clears an add-on's storage. Firefox gives
+  // content scripts no storage.session, so it's reached through the background. Not sure
+  // you're logged in (Reddit refusing me.json for now) counts as logged out.
+  // dataCache holds what a page reads: both kinds together (act.local + act.session).
+  const ACT_KEYS = ["threadVisits", "visitedPosts", "collapsedComments", "commentSorts", "recentSubs"];
+  const act = { local: {}, session: {} };
+  const sessionArea = {
+    get: (keys) => Promise.resolve(api.runtime.sendMessage({ type: "orr-session", op: "get", keys }))
+      .then((r) => (r && r.items) || {}).catch(() => ({})),
+    set: (items) => Promise.resolve(api.runtime.sendMessage({ type: "orr-session", op: "set", items })).catch(() => {}),
+    remove: (keys) => Promise.resolve(api.runtime.sendMessage({ type: "orr-session", op: "remove", keys })).catch(() => {}),
+  };
+  function areaOf(name) { return name === "local" ? api.storage.local : sessionArea; }
+  function recordsView(key) {
+    if (key !== "recentSubs") return Object.assign({}, act.local[key] || {}, act.session[key] || {});
+    const seen = new Set();
+    return (act.session.recentSubs || []).concat(act.local.recentSubs || []).filter((s) => {
+      const k = String(s || "").toLowerCase();
+      if (!k || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    }).slice(0, 12);
+  }
+  // Where a record goes now: decided once who you are is known (fetchMe), never before.
+  async function recordsArea() {
+    await fetchMe();
+    return myName() ? "local" : "session";
+  }
+  let recordQueue = Promise.resolve(); // (writes one after another: each reads what's there first)
+  // Write down one entry of a record map (or forget it: value undefined). It goes where
+  // recordsArea says, and any copy in the other place goes. cap: entries kept (oldest go).
+  function putRecord(key, id, value, cap) {
+    const view = dataCache[key] || (dataCache[key] = {});
+    delete view[id];
+    if (value !== undefined) view[id] = value;
+    recordQueue = recordQueue.then(async () => {
+      const here = await recordsArea(), there = here === "local" ? "session" : "local";
+      const cur = await areaOf(here).get({ [key]: null }).catch(() => ({}));
+      const m = Object.assign({}, (cur && cur[key]) || {});
+      delete m[id];
+      if (value !== undefined) {
+        m[id] = value; // (last: the newest)
+        const keys = Object.keys(m);
+        if (cap && keys.length > cap) keys.slice(0, keys.length - cap).forEach((k) => delete m[k]);
+      }
+      act[here][key] = m;
+      await areaOf(here).set({ [key]: m });
+      const old = act[there][key];
+      if (old && Object.prototype.hasOwnProperty.call(old, id)) {
+        const o = Object.assign({}, old);
+        delete o[id];
+        act[there][key] = o;
+        await areaOf(there).set({ [key]: o });
+      }
+    }).catch(() => {});
+  }
+  function putRecentSub(sub) {
+    const same = (s) => s && s.toLowerCase() === sub.toLowerCase();
+    dataCache.recentSubs = [sub].concat((dataCache.recentSubs || []).filter((s) => !same(s))).slice(0, 12);
+    recordQueue = recordQueue.then(async () => {
+      const here = await recordsArea(), there = here === "local" ? "session" : "local";
+      const cur = await areaOf(here).get({ recentSubs: null }).catch(() => ({}));
+      const list = [sub].concat(((cur && cur.recentSubs) || []).filter((s) => !same(s))).slice(0, 12);
+      act[here].recentSubs = list;
+      await areaOf(here).set({ recentSubs: list });
+      if ((act[there].recentSubs || []).some(same)) {
+        act[there].recentSubs = act[there].recentSubs.filter((s) => !same(s));
+        await areaOf(there).set({ recentSubs: act[there].recentSubs });
+      }
+    }).catch(() => {});
+  }
+  function forgetRecords(key) {
+    dataCache[key] = key === "recentSubs" ? [] : {};
+    act.local[key] = act.session[key] = dataCache[key];
+    ORR.setPrefs({ [key]: dataCache[key] });
+    sessionArea.set({ [key]: dataCache[key] });
+  }
+  // The stored data, with this browser session's records (and its rate-limit cooldown, over-18
+  // answer) in with them.
+  let sessionAtStart = {};
+  async function loadData() {
+    const [d, s] = await Promise.all([ORR.getData(), sessionArea.get(ACT_KEYS.concat(["rl429", "rl429site", "over18"]))]);
+    sessionAtStart = s || {};
+    ACT_KEYS.forEach((k) => {
+      act.local[k] = d[k];
+      act.session[k] = sessionAtStart[k] || (k === "recentSubs" ? [] : {});
+      d[k] = recordsView(k);
+    });
+    return d;
+  }
+  // Once, after updating to 3.17.35: the records an earlier version wrote down while you were
+  // logged out move off the disk into this browser session's memory — as soon as Reddit says
+  // you're logged out (not merely refusing me.json for now). Logged in, they stay.
+  const MOVE_RE = /^(threadVisits|visitedPosts|collapsedComments|commentSorts|recentSubs|over18|rl429|rl429site|orrSubThemeIdx|orrSubTheme:.+)$/;
+  let recordsMoveDone = false;
+  async function moveOldRecords() {
+    if (recordsMoveDone) return;
+    try {
+      const flag = await api.storage.local.get({ orrRecordsMoved: false });
+      if (flag.orrRecordsMoved) { recordsMoveDone = true; return; }
+      await fetchMe();
+      if (!meSure) return; // (ask again on a later page)
+      recordsMoveDone = true;
+      if (myName()) { await api.storage.local.set({ orrRecordsMoved: true }); return; }
+      const all = await api.storage.local.get(null);
+      const keys = Object.keys(all).filter((k) => MOVE_RE.test(k));
+      if (keys.length) {
+        const now = await sessionArea.get(keys);
+        const items = {};
+        keys.forEach((k) => {
+          const a = all[k], b = now[k];
+          if (k === "recentSubs") items[k] = (b || []).concat((a || []).filter((x) => !(b || []).includes(x))).slice(0, 12);
+          else if (a && b && typeof a === "object" && !Array.isArray(a) && typeof b === "object") items[k] = Object.assign({}, a, b); // (this session's win)
+          else items[k] = b !== undefined && b !== null ? b : a;
+        });
+        await sessionArea.set(items);
+        await api.storage.local.remove(keys);
+        ACT_KEYS.forEach((k) => { if (k in items) { act.session[k] = items[k]; act.local[k] = k === "recentSubs" ? [] : {}; } });
+      }
+      await api.storage.local.set({ orrRecordsMoved: true });
+    } catch (e) { recordsMoveDone = false; }
   }
 
   // Re-render just the userbar once me.json resolves; idempotent.
@@ -1809,7 +1940,7 @@
     s.nextAt = now + s.gap;
     s.left = 0; // (out until Reddit's minute is over; no hint → a minute)
     s.resetAt = now + Math.min(retryAfterSec > 0 ? retryAfterSec : 60, 600) * 1000;
-    try { api.storage.local.set({ [RL_KEYS[sd]]: { at: now, gap: s.gap, until: s.resetAt } }); } catch (e) {} // survive reloads
+    sessionArea.set({ [RL_KEYS[sd]]: { at: now, gap: s.gap, until: s.resetAt } }); // survive reloads (this browser session only)
   }
   function noteBudget(res, side) {
     let left, reset;
@@ -3144,10 +3275,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (commentsResortInPlace) return;
     // Record this visit: timestamp + current comment count (powers the listing "N new" badge).
     const count = parseInt(post.getAttribute("data-comments") || "0", 10);
-    dataCache.threadVisits[t3] = { t: Math.floor(nowMsNow() / 1000), c: count };
-    const keys = Object.keys(dataCache.threadVisits);
-    if (keys.length > 800) delete dataCache.threadVisits[keys[0]]; // cap growth
-    ORR.setPrefs({ threadVisits: dataCache.threadVisits });
+    putRecord("threadVisits", t3, { t: Math.floor(nowMsNow() / 1000), c: count }, 800); // (logged out: this session only)
   }
 
   // Grey read comments and fold — at the HIGHEST level of each all-read subtree —
@@ -3245,10 +3373,9 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const t3 = post && post.getAttribute("data-fullname");
     if (!t3) return;
     let changed = false;
-    if (dataCache.threadVisits[t3]) { delete dataCache.threadVisits[t3]; changed = true; }
-    if (dataCache.visitedPosts && dataCache.visitedPosts[t3]) { delete dataCache.visitedPosts[t3]; changed = true; }
+    if (dataCache.threadVisits[t3]) { putRecord("threadVisits", t3); changed = true; }
+    if (dataCache.visitedPosts && dataCache.visitedPosts[t3]) { putRecord("visitedPosts", t3); changed = true; }
     if (!changed) return;
-    ORR.setPrefs({ threadVisits: dataCache.threadVisits, visitedPosts: dataCache.visitedPosts });
     curThreadLast = 0;
     const area = document.querySelector(".commentarea");
     if (area) area.classList.remove("orr-visited-before");
@@ -3295,12 +3422,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const k = postKey();
     if (!k) return;
     if (!dataCache.visitedPosts) dataCache.visitedPosts = {};
-    if (!dataCache.visitedPosts[k]) {
-      dataCache.visitedPosts[k] = Math.floor(nowMsNow() / 1000);
-      const keys = Object.keys(dataCache.visitedPosts);
-      if (keys.length > 3000) delete dataCache.visitedPosts[keys[0]];
-      ORR.setPrefs({ visitedPosts: dataCache.visitedPosts });
-    }
+    if (!dataCache.visitedPosts[k]) putRecord("visitedPosts", k, Math.floor(nowMsNow() / 1000), 3000);
   }
   function markVisited(scope) {
     const set = dataCache.visitedPosts || {};
@@ -3317,11 +3439,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     let arr = dataCache.collapsedComments[k] || [];
     if (collapsed) { if (arr.indexOf(id) < 0) arr = arr.concat(id); }
     else arr = arr.filter((x) => x !== id);
-    if (arr.length) dataCache.collapsedComments[k] = arr;
-    else delete dataCache.collapsedComments[k];
-    const keys = Object.keys(dataCache.collapsedComments);
-    if (keys.length > 400) delete dataCache.collapsedComments[keys[0]];
-    ORR.setPrefs({ collapsedComments: dataCache.collapsedComments });
+    putRecord("collapsedComments", k, arr.length ? arr : undefined, 400);
   }
   function applyCollapsedState() {
     const k = postKey();
@@ -5181,18 +5299,13 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   function rememberSub(sub) {
     if (!trackRecentSubsOn) return;
     if (!sub || /[+\-]/.test(sub) || sub === "all" || sub === "popular") return;
-    let r = (dataCache.recentSubs || []).filter((s) => s && s.toLowerCase() !== sub.toLowerCase());
-    r.unshift(sub);
-    r = r.slice(0, 12);
-    dataCache.recentSubs = r;
-    ORR.setPrefs({ recentSubs: r });
+    putRecentSub(sub);
   }
   function rememberCommentSort(sub, sort) {
     if (!sub || !sort) return;
     if (!dataCache.commentSorts) dataCache.commentSorts = {};
     if (dataCache.commentSorts[sub.toLowerCase()] === sort) return;
-    dataCache.commentSorts[sub.toLowerCase()] = sort;
-    ORR.setPrefs({ commentSorts: dataCache.commentSorts });
+    putRecord("commentSorts", sub.toLowerCase(), sort);
   }
   // Fill the header subreddit shortcut bar from favorites (if set) + recent subs.
   function patchSrBar() {
@@ -5406,7 +5519,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     observeMores();
     linkifyEmails(document);
     applyLoginState(document);
-    fetchMe().then(() => applyLoginState(document));
+    fetchMe().then(() => { applyLoginState(document); moveOldRecords(); });
     schedulePinchBar(); // (a new body: redraw the pinch-zoom scrollbar if zoomed in)
   }
   function enhanceNewItems(scope) {
@@ -6494,22 +6607,18 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
 
   // Logged out, adult (NSFW) communities and posts sit behind a one-click "over 18?"
   // gate, like old reddit's interstitial (logged in, Reddit applies the account's
-  // own setting). The answer is remembered on this device.
+  // own setting). The answer is remembered for this browser session (see sessionArea).
   let over18Ok = null;
   async function over18Confirmed() {
     if (over18Ok === null) {
-      try {
-        const r = await api.storage.local.get("over18");
-        over18Ok = !!(r && r.over18);
-      } catch (e) {
-        over18Ok = false;
-      }
+      const r = await sessionArea.get(["over18"]); // (logged out only: this browser session's answer)
+      over18Ok = !!(r && r.over18);
     }
     return over18Ok;
   }
   function confirmOver18() {
     over18Ok = true;
-    try { api.storage.local.set({ over18: true }); } catch (e) { /* this page still proceeds */ }
+    sessionArea.set({ over18: true }); // (asked again in the next browser session)
   }
   // Show the gate in place of the page; `proceed` renders the already-fetched page.
   function showAgeGate(sub, isPost, proceed, what) {
@@ -6871,12 +6980,17 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     subTheme = null;
     syncSubTheme();
     try {
-      Promise.resolve(api.storage.local.get("orrSubTheme:" + key)).then((r) => {
-        const t = r && r["orrSubTheme:" + key];
+      storedLook(key).then((t) => {
         if (t) storedLooks.add(key);
         if (t && !subTheme && subOfPath(location.pathname) === key) { subTheme = t; syncSubTheme(); }
       }).catch(() => {});
     } catch (e) { /* no storage: the look arrives with the sidebar */ }
+  }
+  // A subreddit's remembered look: kept (logged in) or this browser session's (logged out).
+  async function storedLook(key) {
+    const k = "orrSubTheme:" + key;
+    const [l, s] = await Promise.all([Promise.resolve(api.storage.local.get(k)).catch(() => ({})), sessionArea.get([k])]);
+    return (s && s[k]) || (l && l[k]) || null;
   }
   function lookOf(old, css) {
     return { key: old.name.toLowerCase(), name: old.name, css, header: old.header, thumbs: old.thumbs, flairLeft: old.flairLeft, flairClasses: old.flairClasses || {} };
@@ -6897,8 +7011,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const p = (async () => {
       let t = null;
       try {
-        const r = await api.storage.local.get("orrSubTheme:" + key);
-        t = (r && r["orrSubTheme:" + key]) || null;
+        t = await storedLook(key);
         if (t) storedLooks.add(key);
       } catch (e) { /* no storage: from the network */ }
       if (!t && !rateLimitedLately() && !oldSiteLow()) { // (after a 429, or the old site's minute nearly spent, the page's own fetch goes first)
@@ -6942,12 +7055,13 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (same && storedLooks.has(key)) return;
     storedLooks.add(key);
     try {
-      const r = await api.storage.local.get({ orrSubThemeIdx: [] });
-      let idx = (r.orrSubThemeIdx || []).filter((k) => k !== key).concat(key);
+      const area = areaOf(await recordsArea()); // (logged out: this browser session only)
+      const r = await area.get({ orrSubThemeIdx: [] });
+      let idx = ((r && r.orrSubThemeIdx) || []).filter((k) => k !== key).concat(key);
       const drop = idx.length > SUB_THEME_KEEP ? idx.slice(0, idx.length - SUB_THEME_KEEP) : [];
       idx = idx.slice(-SUB_THEME_KEEP);
-      await api.storage.local.set({ ["orrSubTheme:" + key]: t, orrSubThemeIdx: idx });
-      if (drop.length) await api.storage.local.remove(drop.map((k) => "orrSubTheme:" + k));
+      await area.set({ ["orrSubTheme:" + key]: t, orrSubThemeIdx: idx });
+      if (drop.length) await area.remove(drop.map((k) => "orrSubTheme:" + k));
     } catch (e) { /* remembered for this page only */ }
   }
 
@@ -9256,22 +9370,19 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     applyBodyFlags(prefs);
     applyNightSchedule(); // may override nightModeOn based on time of day
     try {
-      dataCache = await ORR.getData();
+      dataCache = await loadData(); // (with this browser session's records)
     } catch (e) {
       /* keep defaults */
     }
     // Tracking off → keep no recent-sub list at all (one collected earlier would
     // otherwise linger in storage and in settings exports).
-    if (!trackRecentSubsOn && (dataCache.recentSubs || []).length) {
-      dataCache.recentSubs = [];
-      ORR.setPrefs({ recentSubs: [] });
-    }
+    if (!trackRecentSubsOn && (dataCache.recentSubs || []).length) forgetRecords("recentSubs");
     const _ui = dataCache.ui || {};
     videoSpeed = typeof _ui.videoSpeed === "number" ? _ui.videoSpeed : 1;
     videoVolume = typeof _ui.videoVolume === "number" ? _ui.videoVolume : null;
     applyLayoutVars(_ui); // content width / font size sliders
     try { // restore a recent rate-limit cooldown so a reload doesn't immediately hammer Reddit
-      const rls = await api.storage.local.get({ rl429: null, rl429site: null });
+      const rls = sessionAtStart; // (rl429 / rl429site: kept for this browser session only)
       ["api", "site"].forEach((side) => {
         const v = rls[RL_KEYS[side]];
         if (!v || !(nowMsNow() - v.at < RL_DECAY)) return;
@@ -9364,7 +9475,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       }
       if ((changes.filters || changes.favoriteSubs || changes.userTags || changes.threadVisits ||
            changes.subPrefs || changes.keyBindings || changes.userVotes) && active) {
-        ORR.getData().then((d) => {
+        loadData().then((d) => {
           dataCache = d;
           if (changes.threadVisits) markThreadNew(document); // refresh "N new" badges + orr-has-new
           applyFilters(document);

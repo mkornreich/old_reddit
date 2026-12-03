@@ -125,9 +125,40 @@ function requestViaPopup(platform) {
   });
 }
 
+// The record keys the content script may keep in storage.session (see "orr-session" below).
+const SESSION_KEY_RE = /^(threadVisits|visitedPosts|collapsedComments|commentSorts|recentSubs|over18|rl429|rl429site|orrSubThemeIdx|orrSubTheme:[^\s]{1,100})$/;
 if (api.runtime && api.runtime.onMessage) {
   api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg) return;
+    // The browser session's memory (storage.session: gone when the browser closes) for the
+    // content script, which Firefox gives no storage.session: what rebuild.js writes down
+    // while you're logged out (threads and posts opened, collapsed comments, recent subs,
+    // comment sorts, subreddit looks, the over-18 answer, a rate-limit cooldown). Those
+    // record keys only.
+    if (msg.type === "orr-session") {
+      const area = api.storage && api.storage.session;
+      const ok = (k) => typeof k === "string" && SESSION_KEY_RE.test(k);
+      if (!area || !sender || sender.id !== api.runtime.id) { sendResponse({ items: {} }); return; }
+      if (msg.op === "get") {
+        let keys = [];
+        if (Array.isArray(msg.keys)) keys = msg.keys.filter(ok);
+        else if (msg.keys && typeof msg.keys === "object") {
+          keys = {};
+          Object.keys(msg.keys).filter(ok).forEach((k) => { keys[k] = msg.keys[k]; });
+        }
+        Promise.resolve(area.get(keys)).then((items) => sendResponse({ items: items || {} })).catch(() => sendResponse({ items: {} }));
+        return true;
+      }
+      if (msg.op === "set" || msg.op === "remove") {
+        const job = msg.op === "set"
+          ? (() => { const items = {}; Object.keys(msg.items || {}).filter(ok).forEach((k) => { items[k] = msg.items[k]; }); return area.set(items); })()
+          : area.remove((Array.isArray(msg.keys) ? msg.keys : []).filter(ok));
+        Promise.resolve(job).then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false }));
+        return true;
+      }
+      sendResponse({ items: {} });
+      return;
+    }
     if (msg.type === "orr-check-embed-permission") {
       const spec = OEMBED[msg.platform];
       if (!spec) { sendResponse({ granted: false }); return; }

@@ -1,6 +1,6 @@
 # Privacy Policy — Old Reddit
 
-_Last updated: 2026-10-17_
+_Last updated: 2026-12-03_
 
 **Old Reddit** ("the extension") does **not collect, store, transmit, sell, or
 share any personal data.** It has no analytics, no tracking, no accounts, and no
@@ -14,19 +14,37 @@ layout, using data it reads from **Reddit's own website**.
 
 ## Data the extension stores
 
-The extension saves a small amount of data **locally on your device**, via the
-browser's built-in extension storage (`storage.local`). This never leaves your
-device and is never sent to the developer or any third party. It consists only of:
+The extension saves a small amount of data **on your device only**, in the
+browser's built-in extension storage. This never leaves your device and is never
+sent to the developer or any third party.
 
-- your settings (enabled/disabled, night mode, infinite scroll);
-- your own **filter lists** (subreddits / users / domains / keywords you choose to hide);
-- your own **user tags** (labels you attach to Reddit usernames);
-- a list of **which comment threads you've opened**, with timestamps, used solely to
-  highlight comments that are new since your last visit;
+**Kept until you change or remove it** (`storage.local`, or your browser's own
+settings sync for your settings, favorites and filters):
+
+- your settings (enabled/disabled, night mode, infinite scroll, layout, keys);
+- your own **filter lists** (subreddits / users / domains / keywords you choose to hide),
+  **favorite subreddits**, **per-subreddit preferences** and **user tags** (labels you
+  attach to Reddit usernames);
 - a tally of **your own votes per Reddit user** (e.g. "+3"), shown next to their
-  name — counted from votes you cast through the extension.
+  name — counted from votes you cast through the extension (logged in only).
 
-You can clear all of it at any time by removing the extension.
+**Records of what you read**, used only to show them back to you on Reddit's pages:
+which comment threads and posts you've opened (with timestamps and comment counts, to
+highlight comments that are new since your last visit), comments you collapsed,
+recently visited subreddits (if that option is on), the comment sort you chose per
+subreddit, copies of subreddits' own styles (so they show at once), and your answer to
+the "over 18?" question.
+
+- **While you're logged in to Reddit**, these are kept in `storage.local`, like your
+  settings.
+- **While you're logged out**, they're kept only in the browser session's memory
+  (`storage.session`) and are **gone when you close the browser**. Nothing about your
+  logged-out browsing is written to disk. (Records an earlier version saved while you
+  were logged out are moved there the first time the extension sees you logged out,
+  so they're gone at the end of that session.)
+
+Your browser's "clear history / data on exit" setting doesn't touch extension
+storage. You can clear all of it at any time by removing the extension.
 
 ## Network requests
 
