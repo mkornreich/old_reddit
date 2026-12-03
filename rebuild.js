@@ -2149,7 +2149,8 @@ a.orr-qa svg { width:11px; height:11px; vertical-align:-2px; }
 .thing.comment.orr-searching > .entry > .tagline:after { content:" \\2014  searching for new replies\\2026"; color:#888; font-style:italic; }
 #orr-hovercard { position:fixed; z-index:2147483000; max-width:320px; background:#fff; color:#000; border:1px solid #5f99cf;
   border-radius:3px; padding:8px; font:11px verdana, arial, helvetica, sans-serif; box-shadow:0 2px 10px rgba(0,0,0,.35); line-height:1.5; }
-#orr-hovercard .orr-tagbtn, #orr-hovercard .orr-favbtn, #orr-hovercard .orr-filterbtn { color:#369; cursor:pointer; text-decoration:underline; }
+#orr-hovercard .orr-tagbtn, #orr-hovercard .orr-favbtn, #orr-hovercard .orr-filterbtn, #orr-hovercard .orr-defsortbtn { color:#369; cursor:pointer; text-decoration:underline; }
+#orr-hovercard .orr-defsort-on { color:#888; }
 .thing.comment.orr-new > .entry > .tagline:after { content:" \\2022 new"; color:#ff4500; font-weight:bold; }
 /* issue #16: "N new" badge on visited posts, + grey read comments when folding */
 .entry .buttons li.orr-newcount-li a.orr-newcount { color:#ff4500; font-weight:bold; } /* outranks old reddit's grey .entry .buttons li a */
@@ -2343,6 +2344,9 @@ a.orr-parent { color:#369; }
 /* download button */
 a.orr-dl { position:absolute; top:8px; left:8px; z-index:6; background:rgba(0,0,0,.55); color:#fff; border-radius:4px; padding:1px 7px; font-size:14px; line-height:1.5; text-decoration:none; }
 a.orr-dl:hover { background:rgba(0,0,0,.82); }
+/* only while the pointer is over the picture/video (or the button has keyboard focus) */
+a.orr-dl { opacity:0; transition:opacity .15s; }
+.orr-resizable:hover > a.orr-dl, .orr-inline-img:hover > a.orr-dl, .orr-video-wrap:hover > a.orr-dl, a.orr-dl:focus-visible { opacity:1; }
 /* inline spoiler tags: the bundled old-reddit CSS already hides
    .md-spoiler-text:not(.revealed) and reveals .revealed itself — the click handler
    just adds the .revealed class (old reddit's own JS isn't present). */
@@ -3502,8 +3506,9 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       return;
     }
     const um = /^\/user\/([^/?#]+)\/?$/.exec(href);
-    const sm = /^\/r\/([^/?#+]+)\/?$/.exec(href);
+    const sm = /^\/r\/([^/?#]+)\/?$/.exec(href);
     if (!um && !sm) return;
+    if (sm && sm[1].indexOf("+") >= 0) { showComboCard(card, anchor, sm[1]); return; } // r/a+b: no about data
     const url = um
       ? location.origin + "/user/" + um[1] + "/about.json?raw_json=1"
       : location.origin + "/r/" + sm[1] + "/about.json?raw_json=1";
@@ -3541,12 +3546,67 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         `<b>r/${esc(subName)}</b>` + (count ? `<br>${count}` : "") +
         (desc ? `<br>${esc(desc.slice(0, 240))}` : "") +
         `<br><span class="orr-favbtn" data-fav-sub="${esc(subName)}">${isFav ? "remove from favorites" : "add to favorites"}</span>` +
-        ` &middot; <span class="orr-filterbtn" data-filter-kind="subreddits" data-filter-name="${esc(subName)}">${isFiltered("subreddits", subName) ? "un-filter" : "filter this subreddit"}</span>`;
+        ` &middot; <span class="orr-filterbtn" data-filter-kind="subreddits" data-filter-name="${esc(subName)}">${isFiltered("subreddits", subName) ? "un-filter" : "filter this subreddit"}</span>` +
+        defaultSortHtml(subName);
     }
     if (!anchor.isConnected || !anchor.matches(":hover")) return; // pointer left while fetching
     card.innerHTML = html;
     positionCard(card, anchor);
     card.style.display = "block";
+  }
+  // Combined listing (r/a+b): Reddit has no about data for it — name, favorites, default sort.
+  function showComboCard(card, anchor, name) {
+    const isFav = (dataCache.favoriteSubs || []).some((s) => s && s.toLowerCase() === name.toLowerCase());
+    card.innerHTML =
+      `<b>r/${esc(name)}</b><br>${esc(name.split("+").length)} subreddits combined` +
+      `<br><span class="orr-favbtn" data-fav-sub="${esc(name)}">${isFav ? "remove from favorites" : "add to favorites"}</span>` +
+      defaultSortHtml(name);
+    positionCard(card, anchor);
+    card.style.display = "block";
+  }
+
+  // ---- "make … the default sort" (per-subreddit prefs, Options → Per-subreddit preferences) ----
+  // Only offered for the subreddit (or r/a+b) you're viewing: its current sort and
+  // time range become that subreddit's default, applied when you open it fresh.
+  function currentSubSort(sub) {
+    const r = ORR.isListingRoute(location);
+    if (!r || r.scope !== "sub" || !r.sub || r.sub.toLowerCase() !== String(sub).toLowerCase() || /^(all|popular)$/i.test(r.sub)) return null;
+    const sort = r.sort || "hot";
+    const t = sort === "top" || sort === "controversial" ? (new URL(location.href).searchParams.get("t") || "day") : null;
+    return { sort, t };
+  }
+  function sortLabel(sort, t) {
+    const time = t ? (TIMES.find(([v]) => v === t) || [t, t])[1] : "";
+    return sort + (time ? " (" + time + ")" : "");
+  }
+  function defaultSortHtml(sub) {
+    const cur = currentSubSort(sub);
+    if (!cur) return "";
+    const sp = (dataCache.subPrefs || {})[String(sub).toLowerCase()] || {};
+    const isDefault = (sp.sort || "hot") === cur.sort && (!cur.t || (sp.t || "day") === cur.t);
+    const label = esc(sortLabel(cur.sort, cur.t));
+    if (isDefault) return `<br><span class="orr-defsort-on">default sort: <b>${label}</b> &#10003;</span>`;
+    return `<br><span class="orr-defsortbtn" data-sub="${esc(sub)}" data-sort="${esc(cur.sort)}" data-t="${esc(cur.t || "")}"` +
+      ` title="Open r/${esc(sub)} sorted like this from now on (when you go to it directly)">make <b>${label}</b> the default sort</span>`;
+  }
+  function setDefaultSort(sub, sort, t, quiet) {
+    const key = String(sub).toLowerCase();
+    const all = Object.assign({}, dataCache.subPrefs || {});
+    const prev = all[key] ? Object.assign({}, all[key]) : null;
+    const sp = Object.assign({}, prev || {});
+    if (sort === "hot") { delete sp.sort; delete sp.t; } // hot is the normal default
+    else { sp.sort = sort; if (t) sp.t = t; else delete sp.t; }
+    if (Object.keys(sp).length) all[key] = sp; else delete all[key];
+    dataCache.subPrefs = all;
+    ORR.setPrefs({ subPrefs: all });
+    hideHoverCard();
+    if (quiet) return;
+    showToast("Default sort for r/" + sub + ": " + sortLabel(sort, t), () => {
+      const back = Object.assign({}, dataCache.subPrefs || {});
+      if (prev) back[key] = prev; else delete back[key];
+      dataCache.subPrefs = back;
+      ORR.setPrefs({ subPrefs: back });
+    });
   }
   // Reddit's hover-card partials (~5-8 KB; work logged out). Values are read by their
   // visible labels ("Post karma", "Weekly visitors"…), the least fragile hook in them.
@@ -3841,6 +3901,25 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       if (active) kickReplyMores(); // replies coming up below the screen load before you get there
     }, { passive: true });
     window.addEventListener("resize", () => { if (active) kickReplyMores(); }, { passive: true });
+    // Video controls only while the pointer is over the video (see hideVideoControls).
+    document.addEventListener("mouseover", (e) => {
+      const v = hoverVideo(e.target);
+      if (v && !v.controls) v.controls = true;
+    }, true);
+    document.addEventListener("mouseout", (e) => {
+      const v = hoverVideo(e.target);
+      if (!v || document.fullscreenElement === v) return;
+      const to = e.relatedTarget;
+      const area = v.closest(".orr-video-wrap") || v;
+      if (to && (to === area || area.contains(to))) return; // still over it
+      v.controls = false;
+    }, true);
+    // touch screens have no hover: a tap shows them
+    document.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse") return;
+      const v = hoverVideo(e.target);
+      if (v && !v.controls) v.controls = true;
+    }, true);
     // Track the gallery under the pointer so arrow keys can page through it.
     document.addEventListener("mouseover", (e) => {
       hoverGallery = (e.target.closest && e.target.closest(".orr-gallery")) || null;
@@ -4106,6 +4185,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
 
   function wireRedditVideos(scope) {
     const root = scope && scope.querySelectorAll ? scope : document;
+    hideVideoControls(root); // also covers videos inserted after the page's enhance pass
     let vids;
     try { vids = root.querySelectorAll("video.reddit-video[data-dash-url]"); } catch (e) { return; }
     // Warm the shared dash.js module (not any per-video manifest/segments — see
@@ -5049,6 +5129,26 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       const src = v && (v.currentSrc || (v.querySelector("source") && v.querySelector("source").src));
       if (src) w.appendChild(dlLink(src, "video"));
     });
+    hideVideoControls(root);
+  }
+
+  // A video's own controls (play/pause bar, Firefox's big play button) show only
+  // while the pointer is over it, like the download button — they're browser UI,
+  // so CSS can't hide them; the `controls` attribute is toggled instead (see the
+  // hover listeners in wireEnhancements). Videos without controls (GIF-style
+  // loops) are left alone.
+  function hideVideoControls(scope) {
+    const root = scope && scope.querySelectorAll ? scope : document;
+    root.querySelectorAll("video[controls]:not([data-orr-hc])").forEach((v) => {
+      v.dataset.orrHc = "1";
+      if (!v.matches(":hover")) v.controls = false;
+    });
+  }
+  function hoverVideo(el) {
+    if (!el || !el.closest) return null;
+    const wrap = el.closest(".orr-video-wrap");
+    if (wrap) return wrap.querySelector("video[data-orr-hc]");
+    return el.matches("video[data-orr-hc]") ? el : null;
   }
 
   // ---- issue #6: recent subs, favorites bar, sort memory, other discussions,
@@ -8767,6 +8867,13 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
           e.preventDefault();
           e.stopPropagation();
           toggleFavoriteSub(favBtn.getAttribute("data-fav-sub") || "");
+          return;
+        }
+        const defSortBtn = e.target.closest && e.target.closest(".orr-defsortbtn");
+        if (defSortBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          setDefaultSort(defSortBtn.getAttribute("data-sub") || "", defSortBtn.getAttribute("data-sort") || "hot", defSortBtn.getAttribute("data-t") || "");
           return;
         }
         const filterBtn = e.target.closest && e.target.closest(".orr-filterbtn");
