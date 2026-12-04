@@ -1739,18 +1739,33 @@
   // still there (2026-12-03) — a browser never clears an add-on's storage. Firefox gives
   // content scripts no storage.session, so it's reached through the background. Not sure
   // you're logged in (Reddit refusing me.json for now) counts as logged out.
-  // dataCache holds what a page reads: both kinds together (act.local + act.session).
+  // One exception, if you opt in ("Keep read thread data while logged out", keepReadOn): the
+  // threads and posts you open while logged out (READ_KEYS) are kept on disk too, under their
+  // own names (KEPT: the "kept" place), so switching it off can move just those back into the
+  // session's memory and leave what was written down while logged in where it is.
+  // dataCache holds what a page reads: all of it together (act.local + act.kept + act.session).
   const ACT_KEYS = ["threadVisits", "visitedPosts", "collapsedComments", "commentSorts", "recentSubs"];
-  const act = { local: {}, session: {} };
+  const READ_KEYS = ["threadVisits", "visitedPosts"];
+  const KEPT = { threadVisits: "keptThreadVisits", visitedPosts: "keptVisitedPosts" };
+  const act = { local: {}, kept: {}, session: {} };
   const sessionArea = {
     get: (keys) => Promise.resolve(api.runtime.sendMessage({ type: "orr-session", op: "get", keys }))
       .then((r) => (r && r.items) || {}).catch(() => ({})),
     set: (items) => Promise.resolve(api.runtime.sendMessage({ type: "orr-session", op: "set", items })).catch(() => {}),
     remove: (keys) => Promise.resolve(api.runtime.sendMessage({ type: "orr-session", op: "remove", keys })).catch(() => {}),
   };
-  function areaOf(name) { return name === "local" ? api.storage.local : sessionArea; }
+  const keptArea = { // (storage.local, under the KEPT names)
+    get: (o) => {
+      const keys = Object.keys(o).filter((k) => KEPT[k]);
+      return api.storage.local.get(Object.fromEntries(keys.map((k) => [KEPT[k], null])))
+        .then((r) => Object.fromEntries(keys.map((k) => [k, r[KEPT[k]]])));
+    },
+    set: (items) => api.storage.local.set(Object.fromEntries(Object.keys(items).filter((k) => KEPT[k]).map((k) => [KEPT[k], items[k]]))),
+    remove: (keys) => api.storage.local.remove(keys.filter((k) => KEPT[k]).map((k) => KEPT[k])),
+  };
+  function areaOf(name) { return name === "local" ? api.storage.local : name === "kept" ? keptArea : sessionArea; }
   function recordsView(key) {
-    if (key !== "recentSubs") return Object.assign({}, act.local[key] || {}, act.session[key] || {});
+    if (key !== "recentSubs") return Object.assign({}, act.local[key] || {}, act.kept[key] || {}, act.session[key] || {});
     const seen = new Set();
     return (act.session.recentSubs || []).concat(act.local.recentSubs || []).filter((s) => {
       const k = String(s || "").toLowerCase();
@@ -1760,22 +1775,20 @@
     }).slice(0, 12);
   }
   // Where a record goes now: decided once who you are is known (fetchMe), never before.
-  // Opting in to "Keep read thread data" (keepReadOn) keeps the read-thread records — threads
-  // and posts you opened, with comment counts for "N new" — on disk while logged out too.
-  const READ_KEYS = ["threadVisits", "visitedPosts"];
   async function recordsArea(key) {
     await fetchMe();
-    return myName() || (keepReadOn && READ_KEYS.includes(key)) ? "local" : "session";
+    if (myName()) return "local";
+    return keepReadOn && READ_KEYS.includes(key) ? "kept" : "session";
   }
   let recordQueue = Promise.resolve(); // (writes one after another: each reads what's there first)
   // Write down one entry of a record map (or forget it: value undefined). It goes where
-  // recordsArea says, and any copy in the other place goes. cap: entries kept (oldest go).
+  // recordsArea says, and any copy in the other places goes. cap: entries kept (oldest go).
   function putRecord(key, id, value, cap) {
     const view = dataCache[key] || (dataCache[key] = {});
     delete view[id];
     if (value !== undefined) view[id] = value;
     recordQueue = recordQueue.then(async () => {
-      const here = await recordsArea(key), there = here === "local" ? "session" : "local";
+      const here = await recordsArea(key);
       const cur = await areaOf(here).get({ [key]: null }).catch(() => ({}));
       const m = Object.assign({}, (cur && cur[key]) || {});
       delete m[id];
@@ -1786,9 +1799,13 @@
       }
       act[here][key] = m;
       await areaOf(here).set({ [key]: m });
-      const old = act[there][key];
-      if (old && Object.prototype.hasOwnProperty.call(old, id)) {
-        const o = Object.assign({}, old);
+      for (const there of ["local", "kept", "session"]) {
+        const old = there !== here && act[there][key];
+        if (!old || !Object.prototype.hasOwnProperty.call(old, id)) continue;
+        // (what's stored there now, not this page's copy: another tab or the Options page may
+        // have changed it since, e.g. "Clear read thread data")
+        const c = await areaOf(there).get({ [key]: null }).catch(() => ({}));
+        const o = Object.assign({}, (c && c[key]) || {});
         delete o[id];
         act[there][key] = o;
         await areaOf(there).set({ [key]: o });
@@ -1820,10 +1837,12 @@
   // answer) in with them.
   let sessionAtStart = {};
   async function loadData() {
-    const [d, s] = await Promise.all([ORR.getData(), sessionArea.get(ACT_KEYS.concat(["rl429", "rl429site", "over18"]))]);
+    const [d, s, kept] = await Promise.all([ORR.getData(), sessionArea.get(ACT_KEYS.concat(["rl429", "rl429site", "over18"])),
+      keptArea.get({ threadVisits: null, visitedPosts: null }).catch(() => ({}))]);
     sessionAtStart = s || {};
     ACT_KEYS.forEach((k) => {
       act.local[k] = d[k];
+      if (KEPT[k]) act.kept[k] = (kept && kept[k]) || {};
       act.session[k] = sessionAtStart[k] || (k === "recentSubs" ? [] : {});
       d[k] = recordsView(k);
     });
@@ -1844,36 +1863,62 @@
       recordsMoveDone = true;
       if (myName()) { await api.storage.local.set({ orrRecordsMoved: true }); return; }
       const all = await api.storage.local.get(null);
-      const keys = Object.keys(all).filter((k) => MOVE_RE.test(k) && !(keepReadOn && READ_KEYS.includes(k))); // (opted in: those stay)
+      const keys = Object.keys(all).filter((k) => MOVE_RE.test(k));
       if (keys.length) {
-        const now = await sessionArea.get(keys);
-        const items = {};
-        keys.forEach((k) => {
+        // (opted in to keeping read threads while logged out: those go to the kept place instead)
+        const toKept = keepReadOn ? keys.filter((k) => KEPT[k]) : [];
+        const toSession = keys.filter((k) => !toKept.includes(k));
+        const [now, keptNow] = await Promise.all([sessionArea.get(toSession), keptArea.get(Object.fromEntries(toKept.map((k) => [k, null])))]);
+        const items = {}, keptItems = {};
+        toSession.forEach((k) => {
           const a = all[k], b = now[k];
           if (k === "recentSubs") items[k] = (b || []).concat((a || []).filter((x) => !(b || []).includes(x))).slice(0, 12);
           else if (a && b && typeof a === "object" && !Array.isArray(a) && typeof b === "object") items[k] = Object.assign({}, a, b); // (this session's win)
           else items[k] = b !== undefined && b !== null ? b : a;
         });
-        await sessionArea.set(items);
+        toKept.forEach((k) => { keptItems[k] = Object.assign({}, all[k] || {}, keptNow[k] || {}); });
+        if (toSession.length) await sessionArea.set(items);
+        if (toKept.length) await keptArea.set(keptItems);
         await api.storage.local.remove(keys);
-        ACT_KEYS.forEach((k) => { if (k in items) { act.session[k] = items[k]; act.local[k] = k === "recentSubs" ? [] : {}; } });
+        ACT_KEYS.forEach((k) => {
+          if (k in items) { act.session[k] = items[k]; act.local[k] = k === "recentSubs" ? [] : {}; }
+          if (k in keptItems) { act.kept[k] = keptItems[k]; act.local[k] = {}; }
+        });
       }
       await api.storage.local.set({ orrRecordsMoved: true });
     } catch (e) { recordsMoveDone = false; }
   }
 
-  // The Options page moved or cleared the read-thread records ("Keep read thread data"
-  // switched, "Clear read thread data"): re-read both places, so this page's copy can't write
-  // the old entries back with its next record. (Queued behind this page's own writes.)
+  // "Keep read thread data while logged out" was switched, or the Options page moved or cleared
+  // the read-thread records ("Clear read thread data"): re-read all three places, so this page's
+  // copy can't write old entries back. And whatever is on the wrong side of the switch moves
+  // across: with it off, kept ones left on disk (one this page wrote while it was being switched
+  // off, or from an imported settings file) go to the session's memory; with it on, the
+  // session's go to the kept place. (Queued behind this page's own writes.)
   function rereadReadRecords() {
     recordQueue = recordQueue.then(async () => {
-      const [l, s] = await Promise.all([api.storage.local.get({ threadVisits: null, visitedPosts: null }), sessionArea.get(READ_KEYS)]);
-      READ_KEYS.forEach((k) => {
-        act.local[k] = (l && l[k]) || {};
-        act.session[k] = (s && s[k]) || {};
-        dataCache[k] = recordsView(k);
+      const nulls = { threadVisits: null, visitedPosts: null };
+      const [l, k, s] = await Promise.all([api.storage.local.get(nulls), keptArea.get(nulls), sessionArea.get(READ_KEYS)]);
+      const [from, to] = keepReadOn ? [s, k] : [k, s];
+      const moving = READ_KEYS.filter((x) => from[x] && Object.keys(from[x]).length);
+      if (moving.length) {
+        const items = {};
+        moving.forEach((x) => { items[x] = to[x] = Object.assign({}, from[x], to[x] || {}); from[x] = null; });
+        await areaOf(keepReadOn ? "kept" : "session").set(items);
+        await areaOf(keepReadOn ? "session" : "kept").remove(moving);
+      }
+      READ_KEYS.forEach((x) => {
+        act.local[x] = l[x] || {};
+        act.kept[x] = k[x] || {};
+        act.session[x] = s[x] || {};
+        dataCache[x] = recordsView(x);
       });
     }).catch(() => {});
+  }
+  // (on a page's start: only when something is on the wrong side)
+  function settleReadRecords() {
+    const from = keepReadOn ? act.session : act.kept;
+    if (READ_KEYS.some((x) => from[x] && Object.keys(from[x]).length)) rereadReadRecords();
   }
 
   // Re-render just the userbar once me.json resolves; idempotent.
@@ -9395,6 +9440,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     // Tracking off → keep no recent-sub list at all (one collected earlier would
     // otherwise linger in storage and in settings exports).
     if (!trackRecentSubsOn && (dataCache.recentSubs || []).length) forgetRecords("recentSubs");
+    settleReadRecords(); // (kept read records with "Keep read thread data" off: into the session's memory)
     const _ui = dataCache.ui || {};
     videoSpeed = typeof _ui.videoSpeed === "number" ? _ui.videoSpeed : 1;
     videoVolume = typeof _ui.videoVolume === "number" ? _ui.videoVolume : null;
@@ -9465,7 +9511,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         applyLayoutVars(u);
       }
       if (changes.keepReadData) keepReadOn = changes.keepReadData.newValue === true; // where new read records go
-      if (changes.orrReadsMoved) rereadReadRecords(); // the Options page moved/cleared them
+      if (changes.keepReadData || changes.orrReadsMoved) rereadReadRecords(); // switched, or the Options page moved/cleared them
       // New issue-#6 toggles: apply live where cheap (a reload also works).
       if (active && (changes.autoplayMedia || changes.hideRead || changes.autoCollapseBots ||
                      changes.compactView || changes.nightAuto || changes.highContrast || changes.dyslexiaFont ||

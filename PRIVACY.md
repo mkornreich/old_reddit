@@ -1,6 +1,6 @@
 # Privacy Policy — Old Reddit
 
-_Last updated: 2026-12-03_
+_Last updated: 2026-12-04_
 
 **Old Reddit** ("the extension") does **not collect, store, transmit, sell, or
 share any personal data.** It has no analytics, no tracking, no accounts, and no
@@ -42,11 +42,13 @@ the "over 18?" question.
   logged-out browsing is written to disk. (Records an earlier version saved while you
   were logged out are moved there the first time the extension sees you logged out,
   so they're gone at the end of that session.)
-- **Exception, only if you opt in:** with **Keep read thread data** on (Options → Read
-  threads), the threads and posts you've opened while logged out (with their comment
-  counts) are kept in `storage.local` too, so "N new" and read marks survive closing
-  the browser. Turning it off moves them back into the session's memory, so they're
-  gone when the browser closes.
+- **Exception, only if you opt in:** with **Keep read thread data while logged out**
+  on (Options → Read threads), the threads and posts you open while logged out (with
+  their comment counts) are kept in `storage.local` too, so "N new" and read marks
+  survive closing the browser. They're kept apart from the ones saved while logged in:
+  turning the option off moves just them back into the session's memory, so they're
+  gone when the browser closes. This option applies to the device you set it on; it
+  isn't synced.
 
 **Clear read thread data** (Options → Read threads) deletes the record of the threads
 and posts you've read, with their comment counts, from both places at once, whether

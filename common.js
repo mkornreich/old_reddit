@@ -34,7 +34,9 @@
   // userTags and the large per-device blobs stay in storage.local — userTags can
   // grow past storage.sync's ~8KB/item quota, and a quota failure must not risk
   // leaving a stale copy in sync that getData would then prefer.
-  const SYNC_KEYS = BOOL_PREFS.concat(["filters", "favoriteSubs"]);
+  // keepReadData isn't synced: it's about what this device keeps on its disk. (Switched off on
+  // one computer, another one would otherwise go on keeping what it had.)
+  const SYNC_KEYS = BOOL_PREFS.filter((k) => k !== "keepReadData").concat(["filters", "favoriteSubs"]);
 
   function syncArea() {
     return api.storage && api.storage.sync ? api.storage.sync : api.storage.local;

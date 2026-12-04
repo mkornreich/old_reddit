@@ -264,28 +264,32 @@
     });
   }
 
-  // ---- read-thread records: "Keep read thread data" and "Clear read thread data" (options page) ----
-  // Which threads and posts you've read (+ comment counts for "N new"): kept on disk when
-  // logged in or opted in, else in the browser session's memory. This page can reach both,
-  // so it moves/clears them itself, right away; orrReadsMoved tells open Reddit tabs to
-  // re-read theirs (rebuild.js), so they can't write the old entries back.
+  // ---- read-thread records: "Keep read thread data while logged out" and "Clear read thread data" ----
+  // Which threads and posts you've read (+ comment counts for "N new"). Logged in, they're kept
+  // on disk (threadVisits, visitedPosts in storage.local). Logged out, they're in the browser
+  // session's memory (storage.session) — or, opted in, on disk under their own names (KEPT_KEYS),
+  // so switching off moves just those, never what was written down while logged in. This page
+  // can reach the session's memory, so it moves/clears them itself, right away; orrReadsMoved
+  // tells open Reddit tabs to re-read theirs (rebuild.js rereadReadRecords, which also moves
+  // anything a tab wrote to the wrong side while the switch was flipping).
   const READ_KEYS = ["threadVisits", "visitedPosts"];
+  const KEPT_KEYS = ["keptThreadVisits", "keptVisitedPosts"];
   async function moveReadRecords(keep) {
     if (!api.storage.session) return;
     try {
-      const nulls = { threadVisits: null, visitedPosts: null };
-      const [l, s] = await Promise.all([api.storage.local.get(nulls), api.storage.session.get(nulls)]);
+      const [k, s] = await Promise.all([api.storage.local.get(KEPT_KEYS), api.storage.session.get(READ_KEYS)]);
       const items = {};
-      READ_KEYS.forEach((k) => { items[k] = Object.assign({}, l[k] || {}, s[k] || {}); }); // (the session's are newer)
-      if (keep) { // onto the disk
-        await api.storage.local.set(items);
+      if (keep) { // the session's onto the disk
+        READ_KEYS.forEach((x, i) => { if (s[x]) items[KEPT_KEYS[i]] = Object.assign({}, k[KEPT_KEYS[i]] || {}, s[x]); });
+        if (Object.keys(items).length) await api.storage.local.set(items);
         await api.storage.session.remove(READ_KEYS);
-      } else { // off the disk: gone when the browser closes
-        await api.storage.session.set(items);
-        await api.storage.local.remove(READ_KEYS);
+      } else { // the kept ones off the disk: gone when the browser closes
+        READ_KEYS.forEach((x, i) => { if (k[KEPT_KEYS[i]]) items[x] = Object.assign({}, k[KEPT_KEYS[i]], s[x] || {}); });
+        if (Object.keys(items).length) await api.storage.session.set(items);
+        await api.storage.local.remove(KEPT_KEYS);
       }
       await api.storage.local.set({ orrReadsMoved: Date.now() });
-    } catch (e) { /* the content script's own writes still go to the right place from now on */ }
+    } catch (e) { /* open Reddit tabs move what's left (see above) */ }
   }
   const clearReadBtn = document.getElementById("clear-read-btn");
   const clearReadStatus = document.getElementById("clear-read-status");
@@ -293,7 +297,7 @@
     clearReadBtn.addEventListener("click", async () => {
       if (!window.confirm("Delete the record of which threads and posts you've read (and their comment counts for \"N new\")? This can't be undone.")) return;
       try {
-        await api.storage.local.remove(READ_KEYS);
+        await api.storage.local.remove(READ_KEYS.concat(KEPT_KEYS));
         if (api.storage.session) await api.storage.session.remove(READ_KEYS);
         await api.storage.local.set({ orrReadsMoved: Date.now() });
         if (clearReadStatus) clearReadStatus.textContent = "Read thread data cleared. Reload open Reddit tabs to see it.";
