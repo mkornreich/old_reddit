@@ -18,13 +18,13 @@
     autoplayMedia: false, hideRead: false, autoCollapseBots: false,
     compactView: false, nightAuto: false, highContrast: false, dyslexiaFont: false,
     videoLoop: false, hoverPreview: true, expandImages: false, fixedThumbnails: false,
-    foldReadComments: false, trackRecentSubs: true, subredditStyle: true,
+    foldReadComments: false, trackRecentSubs: true, subredditStyle: true, keepReadData: false,
   });
   const BOOL_PREFS = [
     "enabled", "infiniteScroll", "infiniteComments", "nightMode", "redirect", "videoMuted",
     "autoplayMedia", "hideRead", "autoCollapseBots",
     "compactView", "nightAuto", "highContrast", "dyslexiaFont", "videoLoop", "hoverPreview",
-    "expandImages", "fixedThumbnails", "foldReadComments", "trackRecentSubs", "subredditStyle",
+    "expandImages", "fixedThumbnails", "foldReadComments", "trackRecentSubs", "subredditStyle", "keepReadData",
   ];
 
   const SORTS_SUB = ["hot", "new", "rising", "controversial", "top"];

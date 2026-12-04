@@ -1760,9 +1760,12 @@
     }).slice(0, 12);
   }
   // Where a record goes now: decided once who you are is known (fetchMe), never before.
-  async function recordsArea() {
+  // Opting in to "Keep read thread data" (keepReadOn) keeps the read-thread records — threads
+  // and posts you opened, with comment counts for "N new" — on disk while logged out too.
+  const READ_KEYS = ["threadVisits", "visitedPosts"];
+  async function recordsArea(key) {
     await fetchMe();
-    return myName() ? "local" : "session";
+    return myName() || (keepReadOn && READ_KEYS.includes(key)) ? "local" : "session";
   }
   let recordQueue = Promise.resolve(); // (writes one after another: each reads what's there first)
   // Write down one entry of a record map (or forget it: value undefined). It goes where
@@ -1772,7 +1775,7 @@
     delete view[id];
     if (value !== undefined) view[id] = value;
     recordQueue = recordQueue.then(async () => {
-      const here = await recordsArea(), there = here === "local" ? "session" : "local";
+      const here = await recordsArea(key), there = here === "local" ? "session" : "local";
       const cur = await areaOf(here).get({ [key]: null }).catch(() => ({}));
       const m = Object.assign({}, (cur && cur[key]) || {});
       delete m[id];
@@ -1841,7 +1844,7 @@
       recordsMoveDone = true;
       if (myName()) { await api.storage.local.set({ orrRecordsMoved: true }); return; }
       const all = await api.storage.local.get(null);
-      const keys = Object.keys(all).filter((k) => MOVE_RE.test(k));
+      const keys = Object.keys(all).filter((k) => MOVE_RE.test(k) && !(keepReadOn && READ_KEYS.includes(k))); // (opted in: those stay)
       if (keys.length) {
         const now = await sessionArea.get(keys);
         const items = {};
@@ -1857,6 +1860,20 @@
       }
       await api.storage.local.set({ orrRecordsMoved: true });
     } catch (e) { recordsMoveDone = false; }
+  }
+
+  // The Options page moved or cleared the read-thread records ("Keep read thread data"
+  // switched, "Clear read thread data"): re-read both places, so this page's copy can't write
+  // the old entries back with its next record. (Queued behind this page's own writes.)
+  function rereadReadRecords() {
+    recordQueue = recordQueue.then(async () => {
+      const [l, s] = await Promise.all([api.storage.local.get({ threadVisits: null, visitedPosts: null }), sessionArea.get(READ_KEYS)]);
+      READ_KEYS.forEach((k) => {
+        act.local[k] = (l && l[k]) || {};
+        act.session[k] = (s && s[k]) || {};
+        dataCache[k] = recordsView(k);
+      });
+    }).catch(() => {});
   }
 
   // Re-render just the userbar once me.json resolves; idempotent.
@@ -2164,7 +2181,7 @@
   let subStyleOn = true; // Options → "Subreddit styles" (old reddit's "allow subreddits to show me custom themes")
   // issue #6 toggles (set from prefs in start())
   let autoplayOn = false, hideReadOn = false, autoCollapseBotsOn = false, nightAutoOn = false;
-  let foldReadCommentsOn = false, trackRecentSubsOn = true;
+  let foldReadCommentsOn = false, trackRecentSubsOn = true, keepReadOn = false;
   let dataCache = { filters: { subreddits: [], users: [], domains: [], keywords: [], flairs: [] }, userTags: {}, threadVisits: {} };
   const enhanceCache = new Map();
 
@@ -9365,6 +9382,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     hideReadOn = prefs.hideRead === true;
     autoCollapseBotsOn = prefs.autoCollapseBots === true;
     foldReadCommentsOn = prefs.foldReadComments === true;
+    keepReadOn = prefs.keepReadData === true;
     trackRecentSubsOn = prefs.trackRecentSubs !== false;
     nightAutoOn = prefs.nightAuto === true;
     applyBodyFlags(prefs);
@@ -9446,6 +9464,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         videoVolume = typeof u.videoVolume === "number" ? u.videoVolume : null;
         applyLayoutVars(u);
       }
+      if (changes.keepReadData) keepReadOn = changes.keepReadData.newValue === true; // where new read records go
+      if (changes.orrReadsMoved) rereadReadRecords(); // the Options page moved/cleared them
       // New issue-#6 toggles: apply live where cheap (a reload also works).
       if (active && (changes.autoplayMedia || changes.hideRead || changes.autoCollapseBots ||
                      changes.compactView || changes.nightAuto || changes.highContrast || changes.dyslexiaFont ||
