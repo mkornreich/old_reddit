@@ -211,6 +211,24 @@
     return `<div class="expando-container${extraClass ? " " + extraClass : ""}"><div class="usertext"><div class="usertext-body">${md}</div></div></div>`;
   }
 
+  // A gallery picture's caption and the link its poster can attach to it (gallery_data
+  // item: caption, outbound_url; logged out, parsed from <gallery-caption> into the same
+  // fields). Only http(s) links; shown as their site, e.g. "example.com".
+  function galleryCaption(it) {
+    const caption = it && typeof it.caption === "string" ? it.caption.trim().slice(0, 500) : "";
+    const raw = it && typeof it.outbound_url === "string" ? it.outbound_url.trim() : "";
+    let link = "", site = "";
+    try {
+      const u = new URL(raw);
+      if (u.protocol === "https:" || u.protocol === "http:") { link = u.href; site = u.host.replace(/^www\./, ""); }
+    } catch (e) { /* no link */ }
+    return { caption, link, site };
+  }
+  function galleryCaptionHtml(c) {
+    const link = c.link ? `<a class="orr-gcaption-link" href="${esc(c.link)}" target="_blank" rel="noopener noreferrer nofollow ugc">${esc(c.site || c.link)}</a>` : "";
+    return (c.caption ? `<span class="orr-gcaption-text">${esc(c.caption)}</span>` : "") + (c.caption && link ? " " : "") + link;
+  }
+
   // Determine a post's expandable inline content, or null. Returns { type, html }
   // where type feeds the old-reddit expando-button sprite (selftext/image/video…).
   function postExpando(d) {
@@ -302,22 +320,28 @@
         .map((it) => {
           const m = gal.media_metadata[it.media_id];
           const src = m && m.s ? m.s.u || m.s.gif : null;
-          return src ? { src, w: m.s.x, h: m.s.y } : null;
+          return src ? { src, w: m.s.x, h: m.s.y, ...galleryCaption(it) } : null;
         })
         .filter(Boolean);
       if (items.length) {
         const n = items.length;
+        // Each picture's caption (and its link, if it has one), like old reddit's gallery: the
+        // current one's shows under it (galleryCaptionHtml, then paintGalleryCaption as you page).
         const imgs = items.map((it, i) => {
           const wh = it.w && it.h ? ` width="${esc(it.w)}" height="${esc(it.h)}"` : "";
-          return `<img class="orr-gimg${i === 0 ? " active" : ""}"${wh} src="${esc(it.src)}">`;
+          const cap = it.caption ? ` alt="${esc(it.caption)}" data-caption="${esc(it.caption)}"` : "";
+          const link = it.link ? ` data-caption-link="${esc(it.link)}"` : "";
+          return `<img class="orr-gimg${i === 0 ? " active" : ""}"${wh}${cap}${link} src="${esc(it.src)}">`;
         }).join("");
         const nav =
           n > 1
             ? `<div class="orr-gnav-bar"><a class="orr-gnav" data-d="-1" href="javascript:void(0)">&lsaquo; prev</a> <span class="orr-gcount">1 / ${n}</span> <a class="orr-gnav" data-d="1" href="javascript:void(0)">next &rsaquo;</a></div>`
             : "";
+        const caption = items.some((it) => it.caption || it.link)
+          ? `<div class="orr-gcaption" aria-live="polite">${galleryCaptionHtml(items[0])}</div>` : "";
         return {
           type: "image gallery",
-          html: `<div class="expando-container"><div class="orr-gallery" data-idx="0" data-n="${n}">${nav}<div class="orr-gitems">${imgs}</div></div></div>`,
+          html: `<div class="expando-container"><div class="orr-gallery" data-idx="0" data-n="${n}">${nav}<div class="orr-gitems">${imgs}</div>${caption}</div></div>`,
         };
       }
     }
@@ -2365,6 +2389,9 @@ html .commentarea > .menuarea { margin-right:0; }
 .orr-gimg { display:none; max-width:100%; height:auto; }
 .orr-gimg.active { display:block; }
 .orr-gnav-bar { margin:4px 0; font-size:12px; }
+.orr-gcaption { margin:5px 0 2px; font-size:13px; line-height:1.4; max-width:60em; white-space:pre-line; overflow-wrap:anywhere; }
+.orr-gcaption:empty, #orr-lightbox #orr-lb-caption:empty { display:none; }
+.orr-gcaption-link { margin-left:2px; }
 a.orr-gnav { color:#369; text-decoration:none; margin:0 6px; cursor:pointer; }
 .orr-inline-img { margin:4px 0; display:inline-block; overflow:hidden; resize:both; max-width:100%; line-height:0; border:1px solid #ccc; }
 .orr-inline-img img { width:100%; height:100%; object-fit:contain; display:block; }
@@ -2421,6 +2448,8 @@ html.orr-lb-open { overflow:hidden; }
 #orr-lightbox #orr-lb-img { max-width:95vw; max-height:92vh; transform-origin:center; user-select:none; box-shadow:0 4px 40px rgba(0,0,0,.6); }
 #orr-lightbox .orr-lb-bar { position:absolute; top:0; left:0; right:0; height:38px; z-index:1; display:flex; align-items:center; gap:14px; padding:0 14px; color:#fff; font:13px verdana,sans-serif; background:linear-gradient(rgba(0,0,0,.55),transparent); }
 #orr-lightbox #orr-lb-count { margin-right:auto; }
+#orr-lightbox #orr-lb-caption { position:absolute; bottom:14px; left:50%; transform:translateX(-50%); z-index:1; max-width:min(80vw,60em); padding:6px 12px; border-radius:4px; color:#fff; font:14px/1.4 verdana,sans-serif; text-align:center; white-space:pre-line; overflow-wrap:anywhere; background:rgba(0,0,0,.7); }
+#orr-lightbox #orr-lb-caption a { color:#8cf; }
 #orr-lightbox .orr-lb-bar a { color:#8cf; text-decoration:none; }
 #orr-lightbox .orr-lb-close { background:none; border:none; color:#fff; font-size:20px; cursor:pointer; line-height:1; }
 #orr-lightbox .orr-lb-prev, #orr-lightbox .orr-lb-next { position:absolute; top:50%; transform:translateY(-50%); z-index:1; background:rgba(0,0,0,.4); color:#fff; border:none; font-size:40px; width:52px; height:82px; cursor:pointer; }
@@ -3015,6 +3044,33 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     imgs.forEach((im, i) => im.classList.toggle("active", i === idx));
     const cnt = gal.querySelector(".orr-gcount");
     if (cnt) cnt.textContent = idx + 1 + " / " + n;
+    const cap = gal.querySelector(":scope > .orr-gcaption");
+    if (cap) paintCaption(cap, imgCaption(imgs[idx]));
+  }
+  // (a gallery picture's caption, from what postExpandoContent put on it)
+  function imgCaption(im) {
+    return galleryCaption({ caption: (im && im.getAttribute("data-caption")) || "", outbound_url: (im && im.getAttribute("data-caption-link")) || "" });
+  }
+  // Show a caption in `box`, as galleryCaptionHtml would (built as nodes: text stays text).
+  function paintCaption(box, c) {
+    box.textContent = "";
+    if (!c) return;
+    if (c.caption) {
+      const t = document.createElement("span");
+      t.className = "orr-gcaption-text";
+      t.textContent = c.caption;
+      box.appendChild(t);
+    }
+    if (c.link) {
+      if (c.caption) box.appendChild(document.createTextNode(" "));
+      const a = document.createElement("a");
+      a.className = "orr-gcaption-link";
+      a.href = c.link; // (http(s) only: galleryCaption)
+      a.target = "_blank";
+      a.rel = "noopener noreferrer nofollow ugc";
+      a.textContent = c.site || c.link;
+      box.appendChild(a);
+    }
   }
   function galleryNav(navEl) {
     navGallery(navEl.closest(".orr-gallery"), parseInt(navEl.getAttribute("data-d") || "1", 10));
@@ -4522,6 +4578,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (c) c.textContent = s.srcs.length > 1 ? `${s.idx + 1} / ${s.srcs.length}` : "";
     const link = document.getElementById("orr-lb-open");
     if (link) link.href = s.srcs[s.idx];
+    const cap = document.getElementById("orr-lb-caption");
+    if (cap) paintCaption(cap, s.caps && s.caps[s.idx]);
   }
   function lightboxTo(delta) {
     const s = lightboxState; if (!s || s.srcs.length < 2) return;
@@ -4529,11 +4587,14 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     s.scale = 1; s.tx = 0; s.ty = 0;
     lightboxRender();
   }
-  function openLightbox(srcs, idx) {
-    srcs = (srcs || []).filter(Boolean);
+  function openLightbox(srcs, idx, captions) {
+    // (captions: a gallery's, one per picture, kept in step with srcs)
+    const all = srcs || [];
+    const caps = all.map((s, i) => (captions && captions[i]) || null).filter((c, i) => all[i]);
+    srcs = all.filter(Boolean);
     if (!srcs.length) return;
     closeLightbox();
-    lightboxState = { srcs, idx: Math.min(Math.max(idx || 0, 0), srcs.length - 1), scale: 1, tx: 0, ty: 0 };
+    lightboxState = { srcs, caps, idx: Math.min(Math.max(idx || 0, 0), srcs.length - 1), scale: 1, tx: 0, ty: 0 };
     const lb = document.createElement("div");
     lb.id = "orr-lightbox";
     const multi = srcs.length > 1;
@@ -4543,7 +4604,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         `<button type="button" class="orr-lb-close" aria-label="close">✕</button></div>` +
       (multi ? `<button type="button" class="orr-lb-prev" aria-label="previous">‹</button>` : "") +
       `<img id="orr-lb-img" alt="" draggable="false">` +
-      (multi ? `<button type="button" class="orr-lb-next" aria-label="next">›</button>` : "");
+      (multi ? `<button type="button" class="orr-lb-next" aria-label="next">›</button>` : "") +
+      (caps.some((c) => c && (c.caption || c.link)) ? `<div id="orr-lb-caption" aria-live="polite"></div>` : "");
     document.body.appendChild(lb);
     document.documentElement.classList.add("orr-lb-open");
     lightboxRender();
@@ -5992,11 +6054,13 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         const sized = li.querySelector("img[width]");
         const full = li.querySelector("img[src^='https://i.redd.it/']");
         const src = (full && full.getAttribute("src")) || (sized && (sized.getAttribute("src") || sized.getAttribute("data-lazy-src"))) || "";
-        if (src) items.push({ src, w: sized ? intAttr(sized, "width") : 0, h: sized ? intAttr(sized, "height") : 0, thumb: smallestSrc(sized) });
+        const cap = li.querySelector("gallery-caption"); // (each picture's caption and link)
+        if (src) items.push({ src, w: sized ? intAttr(sized, "width") : 0, h: sized ? intAttr(sized, "height") : 0, thumb: smallestSrc(sized),
+          caption: (cap && cap.getAttribute("image-caption")) || "", outbound_url: (cap && cap.getAttribute("outbound-url")) || "" });
       });
       if (items.length) {
         d.is_gallery = true;
-        d.gallery_data = { items: items.map((it, i) => ({ media_id: "m" + i })) };
+        d.gallery_data = { items: items.map((it, i) => ({ media_id: "m" + i, caption: it.caption, outbound_url: it.outbound_url })) };
         d.media_metadata = {};
         items.forEach((it, i) => { d.media_metadata["m" + i] = { s: { u: it.src, x: it.w || undefined, y: it.h || undefined } }; });
         d.thumbnail = items[0].thumb || items[0].src;
@@ -9140,7 +9204,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
           const gal = lbImg.closest(".orr-gallery");
           if (gal) {
             const imgs = Array.prototype.slice.call(gal.querySelectorAll(".orr-gimg"));
-            openLightbox(imgs.map((im) => im.getAttribute("src")), imgs.indexOf(lbImg));
+            openLightbox(imgs.map((im) => im.getAttribute("src")), imgs.indexOf(lbImg), imgs.map(imgCaption));
           } else {
             openLightbox([lbImg.getAttribute("src")], 0);
           }
