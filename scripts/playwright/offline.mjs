@@ -53,6 +53,15 @@ for (const f of files.filter((x) => !/right_rail|hover_card/.test(path.basename(
       textUnsentBad: Array.from(doc.querySelectorAll("shreddit-post")).map((el) => [el, R.postFromShreddit(el)]).filter(([el, p]) => p && p.orr_text_unsent &&
         (p.is_self || p.selftext_html || el.getAttribute("view-context") === "CommentsPage" || !(p.post_hint === "image" || p.is_gallery || p.is_video))).length,
       textCheckAttr: posts.filter((p) => p.orr_text_unsent).every((p) => /data-orr-textcheck="1"/.test(R.buildItem(p, { expandoButton: true }))),
+      // a gallery's captions (<gallery-caption image-caption="…">, one per picture) come through, and
+      // the first one shows under the gallery
+      galleryCaps: (() => { let n = 0, bad = 0; doc.querySelectorAll("shreddit-post").forEach((el) => {
+        const caps = Array.from(el.querySelectorAll("gallery-carousel li[slot^='page-']")).map((li) => { const c = li.querySelector("gallery-caption"); return (c && c.getAttribute("image-caption")) || ""; });
+        if (!caps.some(Boolean)) return;
+        n++;
+        const p = R.postFromShreddit(el), items = (p && p.gallery_data && p.gallery_data.items) || [], ex = p && R.postExpando(p);
+        if (items.map((i) => i.caption || "").join("\n") !== caps.join("\n") || !ex || !ex.html.includes('class="orr-gcaption"') || !ex.html.includes(R.esc(caps.find(Boolean).trim()))) bad++;
+      }); return { n, bad }; })(),
       t1, more, orphans, maxDepth,
       bodySample: html0.slice(0, 120),
       bodyUnsafe: /<script|on\w+=|javascript:/i.test(tree.map((c) => (c.data && c.data.body_html) || "").join("")),
@@ -71,6 +80,7 @@ for (const f of files.filter((x) => !/right_rail|hover_card/.test(path.basename(
   check("no empty post body (no empty expando)", r.emptyBodies === 0, "empty=" + r.emptyBodies);
   check("a media post's own text is shown with its media", r.mediaTextDropped === 0, r.mediaWithText + " media post(s) with text");
   check("only a feed's text-less media posts wait for their text", r.textUnsentBad === 0 && r.textCheckAttr, r.textUnsent + " marked");
+  if (r.galleryCaps.n) check("a gallery's picture captions are kept and shown", r.galleryCaps.bad === 0, r.galleryCaps.n + " gallery post(s) with captions, " + r.galleryCaps.bad + " wrong");
 }
 const sanit = await page.evaluate(() => {
   const R = globalThis.ORR_REBUILD;
@@ -81,6 +91,20 @@ const sanit = await page.evaluate(() => {
 console.log("\ncleanMd:", sanit);
 check("cleanMd strips handlers/js/script/http img", !/onclick|onerror|javascript:|<script|http:\/\/x|style=|evil/.test(sanit) && /<b>kept<\/b>/.test(sanit) && /https:\/\/i\.redd\.it\/a\.png/.test(sanit));
 check("cleanMd keeps a link nested in <object> (feeds' text), not the object", /<a href="https:\/\/e\.com\/o">in object<\/a>/.test(sanit) && !/<object|swf|data=/.test(sanit), sanit);
+// Logged in, a gallery's captions come in its JSON (gallery_data.items[].caption, outbound_url): the first
+// picture's shows under the gallery, escaped, with its link (http(s) only, shown as its site).
+const gcap = await page.evaluate(() => {
+  const R = globalThis.ORR_REBUILD;
+  const media = { a: { s: { u: "https://i.redd.it/a.png", x: 10, y: 10 } }, b: { s: { u: "https://i.redd.it/b.png", x: 10, y: 10 } } };
+  const d = { is_gallery: true, media_metadata: media, gallery_data: { items: [
+    { media_id: "a", caption: 'First <b>"one"</b> & co', outbound_url: "https://www.example.com/path?q=1" },
+    { media_id: "b", caption: "", outbound_url: "javascript:alert(1)" }] } };
+  const plain = { is_gallery: true, media_metadata: media, gallery_data: { items: [{ media_id: "a" }, { media_id: "b" }] } };
+  return { html: R.postExpando(d).html, plain: R.postExpando(plain).html };
+});
+check("gallery (JSON): the first caption and its link show under it, escaped; no javascript: link; nothing when there are no captions",
+  /class="orr-gcaption"[^>]*><span class="orr-gcaption-text">First &lt;b&gt;&quot;one&quot;&lt;\/b&gt; &amp; co<\/span> <a class="orr-gcaption-link" href="https:\/\/www\.example\.com\/path\?q=1"[^>]*>example\.com<\/a>/.test(gcap.html) &&
+  /alt="First &lt;b&gt;/.test(gcap.html) && !/javascript:alert/.test(gcap.html) && !/orr-gcaption/.test(gcap.plain), gcap.html.slice(0, 400));
 // Spoilers / screen-reader text / sidebar headings
 const extra = await page.evaluate(() => {
   const R = globalThis.ORR_REBUILD;
