@@ -229,6 +229,20 @@
     return (c.caption ? `<span class="orr-gcaption-text">${esc(c.caption)}</span>` : "") + (c.caption && link ? " " : "") + link;
   }
 
+  // An interactive app post (Devvit) from Reddit's JSON (logged in): the JSON carries none of
+  // the app, only its text fallback with Reddit's notice under it — "This post contains content
+  // not supported on old Reddit. Click here to view the full post" — which is all the preview
+  // showed (2026-12-12, r/AlignmentChartFills' charts). The post's own page carries the app's
+  // element, so it's fetched when the preview opens (orr_lazy_expando: fillLazyExpando), and
+  // the app starts there as it does logged out (postFromShreddit → postExpandoContent).
+  const APP_NOTICE_RE = /This post contains content not supported on old Reddit\./;
+  function markJsonApp(d) {
+    if (!d || d.orr_app || d.orr_lazy_expando || !d.is_self) return;
+    if (!APP_NOTICE_RE.test(String(d.selftext_html || "") + String(d.selftext || ""))) return;
+    d.orr_app = true;
+    d.orr_lazy_expando = "selftext";
+  }
+
   // Determine a post's expandable inline content, or null. Returns { type, html }
   // where type feeds the old-reddit expando-button sprite (selftext/image/video…).
   function postExpando(d) {
@@ -479,6 +493,7 @@
       : "";
     const oddeven = opts.odd ? "odd" : "even";
     const nsfw = d.over_18 ? "over18" : "";
+    markJsonApp(d);
     // Expandable content. On a comments page (expandText) it's shown expanded;
     // in listings (expandoButton) it's collapsed behind an old-reddit expando box.
     const exp = opts.expandText || opts.expandoButton ? postExpando(d) : null;
@@ -4857,6 +4872,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       enhanceVideoControls(expando);
       addDownloadButtons(expando);
       wireEmbedGates(expando);
+      mountApps(expando); // (an interactive app post: its app, from the post's own page)
       if (expando.style.display !== "none") expando.querySelectorAll("video").forEach((v) => { v.dataset.orrWant = "play"; try { v.play().catch(() => {}); } catch (e) {} });
     }, () => {
       thing.setAttribute("data-orr-lazyexp", "1"); // (try again next time it opens)
@@ -5292,9 +5308,19 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     }
   }
 
+  // A preview that's open from the start (the post on its own thread page) but still has to be
+  // fetched (an app post from Reddit's JSON: markJsonApp): fetch it now.
+  function fillShownLazy(scope) {
+    (scope || document).querySelectorAll('.thing.link[data-orr-lazyexp="1"]').forEach((thing) => {
+      const ex = thing.querySelector(":scope > .entry > .expando");
+      if (ex && ex.style.display !== "none") previewOpened(thing);
+    });
+  }
+
   function enhanceComments(scope) {
     if (!document.querySelector(".commentarea")) return;
     mountApps(scope || document); // (the post's app, if it is one)
+    fillShownLazy(scope || document); // (…or an app post from the JSON, whose app comes from the page)
     linkifyEmails(scope || document);
     applyLoginState(scope || document);
     markOP();
