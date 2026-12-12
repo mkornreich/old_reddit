@@ -105,6 +105,26 @@ const gcap = await page.evaluate(() => {
 check("gallery (JSON): the first caption and its link show under it, escaped; no javascript: link; nothing when there are no captions",
   /class="orr-gcaption"[^>]*><span class="orr-gcaption-text">First &lt;b&gt;&quot;one&quot;&lt;\/b&gt; &amp; co<\/span> <a class="orr-gcaption-link" href="https:\/\/www\.example\.com\/path\?q=1"[^>]*>example\.com<\/a>/.test(gcap.html) &&
   /alt="First &lt;b&gt;/.test(gcap.html) && !/javascript:alert/.test(gcap.html) && !/orr-gcaption/.test(gcap.plain), gcap.html.slice(0, 400));
+// Logged in, an interactive app post (Devvit) comes in the JSON as a text post: the app's text
+// fallback plus Reddit's "not supported on old Reddit" notice. Its preview is fetched from the
+// post's page when it opens (where the app is); a text post that merely quotes the notice in a
+// link post's text, or any other text post, keeps its own text.
+const appj = await page.evaluate(() => {
+  const R = globalThis.ORR_REBUILD;
+  const base = { name: "t3_ap", id: "ap", title: "t", author: "a", subreddit: "s", created_utc: 1.7e9, permalink: "/r/s/comments/ap/t/", url: "https://www.reddit.com/r/s/comments/ap/t/", score: 1, is_self: true };
+  const notice = '<div class="md"><p>Pick one!</p>\n<p>This post contains content not supported on old Reddit. <a href="https://www.reddit.com/r/s/comments/ap/t/">Click here to view the full post</a></p></div>';
+  return {
+    app: R.buildItem(Object.assign({}, base, { selftext_html: notice }), { expandoButton: true }),
+    page: R.buildItem(Object.assign({}, base, { selftext_html: notice }), { expandText: true }),
+    text: R.buildItem(Object.assign({}, base, { selftext_html: '<div class="md"><p>Just text.</p></div>' }), { expandoButton: true }),
+    link: R.buildItem(Object.assign({}, base, { is_self: false, url: "https://e.com/a", domain: "e.com", selftext_html: notice }), { expandoButton: true }),
+  };
+});
+check("app post (JSON, logged in): fetched from its page when opened, not Reddit's notice; other posts keep their text",
+  /data-orr-lazyexp="1"/.test(appj.app) && !/not supported on old Reddit/.test(appj.app) && /expando-button[^"]*selftext/.test(appj.app) &&
+  /data-orr-lazyexp="1"/.test(appj.page) && !/not supported on old Reddit/.test(appj.page) &&
+  !/data-orr-lazyexp/.test(appj.text) && /Just text\./.test(appj.text) && !/data-orr-lazyexp/.test(appj.link),
+  JSON.stringify({ app: appj.app.slice(0, 200), text: appj.text.slice(0, 120) }));
 // Spoilers / screen-reader text / sidebar headings
 const extra = await page.evaluate(() => {
   const R = globalThis.ORR_REBUILD;
