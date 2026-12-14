@@ -131,11 +131,11 @@
   // Bluesky/Twitter/Twitch-clip/Imgur embeds are blocked by Reddit's own page CSP
   // (frame-src) — see issue #20. Editing that CSP doesn't work (Firefox merges any
   // extension CSP edit with the original by design; Chrome's declarativeNetRequest
-  // can only overwrite a header wholesale). Bluesky and Twitter both have a public
-  // oEmbed endpoint (as does Giphy), so those get fetched (via background.js,
-  // using a narrow optional host permission) and rendered NATIVELY as same-origin
-  // DOM (see renderOembedNode — never the provider's raw HTML) instead of a
-  // cross-origin iframe. Twitch clips have no such endpoint (RES doesn't solve
+  // can only overwrite a header wholesale). Bluesky and Twitter have public post
+  // data (Bluesky's API, Twitter's embed syndication; Giphy has oEmbed), so those
+  // get fetched (via background.js, using a narrow optional host permission) and
+  // rendered NATIVELY as same-origin DOM (see renderOembedNode/renderSocialPost —
+  // never the provider's raw HTML) instead of a cross-origin iframe. Twitch clips have no such endpoint (RES doesn't solve
   // that one either) and Imgur's API needs a registered client ID, so both just
   // get a plain external link via externalLinkOnly.
   function oembedGatedEmbed(platform, originalUrl, label) {
@@ -2424,6 +2424,48 @@ html.orr-night .orr-oembed-quote { background:#1a1a1b; border-color:#343536; col
 .orr-oembed-author { font-weight:bold; margin-bottom:4px; }
 .orr-oembed-text { white-space:pre-wrap; word-wrap:break-word; }
 .orr-oembed-link { display:inline-block; margin-top:6px; color:#369; font-size:11px; }
+/* a Bluesky / Twitter/X post (renderSocialPost) */
+.orr-social { border:1px solid #ccc; border-radius:6px; padding:10px 12px; background:#fff; color:#222; font:13px/1.45 verdana,arial,sans-serif; }
+.orr-social-quoted { margin-top:8px; padding:8px 10px; font-size:12px; }
+.orr-social-head { display:flex; align-items:center; gap:5px; min-width:0; margin-bottom:5px; white-space:nowrap; }
+.orr-social-who { display:flex; align-items:center; gap:6px; min-width:0; overflow:hidden; color:inherit; text-decoration:none; }
+.orr-social-who:hover .orr-social-name { text-decoration:underline; }
+.orr-oembed .orr-social-avatar { width:32px; height:32px; border-radius:50%; flex:none; display:block; object-fit:cover; }
+.orr-social-quoted .orr-social-avatar { width:20px !important; height:20px !important; }
+.orr-social-name { font-weight:bold; overflow:hidden; text-overflow:ellipsis; }
+.orr-social-handle, .orr-social-dot, .orr-social-time, .orr-social-count, .orr-social-carddomain, .orr-social-gone { color:#777; }
+.orr-social-handle { overflow:hidden; text-overflow:ellipsis; }
+.orr-social-time { flex:none; text-decoration:none; }
+.orr-social-time:hover { text-decoration:underline; }
+.orr-social-text { white-space:pre-wrap; word-wrap:break-word; }
+.orr-social-text a { color:#369; }
+.orr-social-media { position:relative; display:grid; gap:3px; margin-top:8px; border-radius:6px; overflow:hidden; }
+.orr-social-media.orr-social-n2, .orr-social-media.orr-social-n3, .orr-social-media.orr-social-n4 { grid-template-columns:1fr 1fr; }
+.orr-oembed .orr-social-img { width:100%; height:auto; max-height:500px; object-fit:contain; background:#000; cursor:zoom-in; }
+.orr-social-n2 .orr-social-img, .orr-social-n3 .orr-social-img, .orr-social-n4 .orr-social-img { height:180px !important; object-fit:cover; }
+.orr-social-n3 .orr-social-img:first-child { grid-row:span 2; height:363px !important; }
+.orr-social-media video { width:100%; max-height:500px; background:#000; }
+.orr-social-videolink { position:relative; display:block; }
+.orr-social-poster { width:100%; max-height:400px; object-fit:cover; }
+.orr-social-play { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); background:rgba(0,0,0,.7); color:#fff; padding:6px 12px; border-radius:4px; white-space:nowrap; }
+.orr-social-videolink:hover .orr-social-play { background:#0085ff; }
+.orr-social-nsfw img, .orr-social-nsfw video { filter:blur(28px); }
+.orr-social-reveal { position:absolute; inset:0; width:100%; border:0; background:rgba(0,0,0,.25); color:#fff; font:bold 12px verdana,arial,sans-serif; cursor:pointer; }
+.orr-social-card { display:flex; margin-top:8px; border:1px solid #ddd; border-radius:6px; overflow:hidden; color:inherit; text-decoration:none; }
+.orr-social-card:hover { background:#f6f7f8; }
+.orr-oembed .orr-social-cardimg { width:110px; height:auto; min-height:70px; flex:none; object-fit:cover; }
+.orr-social-cardbody { display:flex; flex-direction:column; gap:2px; padding:6px 10px; min-width:0; }
+.orr-social-cardtitle { font-weight:bold; }
+.orr-social-carddesc { color:#555; font-size:12px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.orr-social-carddomain { font-size:11px; }
+.orr-social-foot { display:flex; flex-wrap:wrap; align-items:baseline; gap:12px; margin-top:8px; font-size:11px; }
+.orr-social-foot .orr-oembed-link { margin:0 0 0 auto; }
+html.orr-night .orr-social { background:#1a1a1b; border-color:#343536; color:#d7dadc; }
+html.orr-night .orr-social-card { border-color:#343536; }
+html.orr-night .orr-social-card:hover { background:#272729; }
+html.orr-night .orr-social-carddesc { color:#a8aaab; }
+html.orr-night .orr-social-handle, html.orr-night .orr-social-dot, html.orr-night .orr-social-time, html.orr-night .orr-social-count, html.orr-night .orr-social-carddomain { color:#818384; }
+html.orr-night .orr-social-text a { color:#4fbcff; }
 .orr-directvideo { max-width:100%; height:auto; display:block; background:#000; }
 /* reddit video wrapper (dash.js gives it a real audio track, so native
    volume/mute controls work — no custom mute button needed) */
@@ -2916,8 +2958,145 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const el = doc.querySelector("blockquote p") || doc.querySelector("blockquote") || doc.body;
     return el ? el.textContent.replace(/\s+/g, " ").trim() : "";
   }
+  // A whole Bluesky / Twitter/X post (kind "post", from background.js): author, text, pictures,
+  // video, link card, a quoted post, counts. Built as nodes: text only ever via textContent,
+  // every href/src through safeHttpUrl (background.js already keeps media to each platform's
+  // own hosts). Pictures open in the lightbox (data-orr-full, data-caption: their alt text);
+  // a post marked sensitive keeps its pictures blurred until you click them.
+  function socialEl(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text) el.textContent = text;
+    return el;
+  }
+  function socialLink(href, cls, text) {
+    const url = safeHttpUrl(href);
+    const a = socialEl(url ? "a" : "span", cls, text);
+    if (url) { a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer"; }
+    return a;
+  }
+  function socialImg(src, cls, alt) {
+    const url = safeHttpUrl(src);
+    if (!url) return null;
+    const im = socialEl("img", cls);
+    im.src = url;
+    im.alt = alt || "";
+    im.loading = "lazy";
+    im.decoding = "async";
+    im.referrerPolicy = "no-referrer";
+    return im;
+  }
+  function socialCount(n) {
+    return n >= 1e6 ? (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M" : n >= 1e4 ? Math.round(n / 1e3) + "k" : n >= 1e3 ? (n / 1e3).toFixed(1).replace(/\.0$/, "") + "k" : String(n);
+  }
+  function renderSocialPost(d, label, quoted) {
+    const box = socialEl("div", quoted ? "orr-social orr-social-quoted" : "expando-container orr-oembed orr-social");
+    if (!d || d.unavailable) {
+      box.appendChild(socialEl("div", "orr-social-gone", "The quoted post isn't available."));
+      return box;
+    }
+    // author · when
+    const a = d.author || {};
+    const head = socialEl("div", "orr-social-head");
+    const who = socialLink(a.url, "orr-social-who");
+    const av = socialImg(a.avatar, "orr-social-avatar", "");
+    if (av) who.appendChild(av);
+    if (a.name) who.appendChild(socialEl("span", "orr-social-name", a.name));
+    if (a.handle) who.appendChild(socialEl("span", "orr-social-handle", "@" + a.handle));
+    head.appendChild(who);
+    const t = Date.parse(d.created || "");
+    if (t) {
+      head.appendChild(socialEl("span", "orr-social-dot", "·"));
+      const when = socialLink(d.url, "orr-social-time", formatAge(t / 1000));
+      when.title = new Date(t).toLocaleString();
+      head.appendChild(when);
+    }
+    box.appendChild(head);
+    // text, with its links
+    const segs = Array.isArray(d.segments) ? d.segments : [];
+    if (segs.some((s) => s && s.t)) {
+      const text = socialEl("div", "orr-social-text");
+      segs.forEach((s) => {
+        if (!s || typeof s.t !== "string") return;
+        if (s.h && safeHttpUrl(s.h)) text.appendChild(socialLink(s.h, "", s.t));
+        else text.appendChild(document.createTextNode(s.t));
+      });
+      box.appendChild(text);
+    }
+    // pictures / video
+    const media = socialEl("div", "orr-social-media");
+    const imgs = Array.isArray(d.images) ? d.images : [];
+    if (imgs.length) media.classList.add("orr-social-n" + Math.min(4, imgs.length));
+    imgs.forEach((im) => {
+      const el = socialImg(im && im.src, "orr-social-img", im && im.alt);
+      if (!el) return;
+      const full = safeHttpUrl(im.full);
+      if (full) el.setAttribute("data-orr-full", full);
+      if (im.alt) { el.setAttribute("data-caption", im.alt); el.title = im.alt; }
+      if (imgs.length === 1 && im.w && im.h) { el.width = im.w; el.height = im.h; }
+      media.appendChild(el);
+    });
+    if (d.video && safeHttpUrl(d.video.src)) {
+      const v = socialEl("video", "orr-directvideo");
+      v.preload = "none";
+      v.controls = true;
+      v.setAttribute("playsinline", "");
+      const poster = safeHttpUrl(d.video.poster);
+      if (poster) v.poster = poster;
+      if (d.video.gif) { v.loop = true; v.muted = true; v.setAttribute("muted", ""); v.setAttribute("data-orr-gif", ""); }
+      if (d.video.w && d.video.h) { v.width = d.video.w; v.height = d.video.h; }
+      const src = socialEl("source");
+      src.src = safeHttpUrl(d.video.src);
+      src.type = "video/mp4";
+      v.appendChild(src);
+      media.appendChild(v);
+    } else if (d.videoLink) {
+      // (a video we can't play here: its picture, linking to the post)
+      const link = socialLink(d.url, "orr-social-videolink");
+      const pic = socialImg(d.videoLink.poster, "orr-social-poster", d.videoLink.alt);
+      if (pic) link.appendChild(pic);
+      link.appendChild(socialEl("span", "orr-social-play", "▶ play on " + label));
+      media.appendChild(link);
+    }
+    if (media.childNodes.length) {
+      if (d.nsfw) {
+        media.classList.add("orr-social-nsfw");
+        const show = socialEl("button", "orr-social-reveal", "sensitive — click to show");
+        show.type = "button";
+        show.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); media.classList.remove("orr-social-nsfw"); show.remove(); });
+        media.appendChild(show);
+      }
+      box.appendChild(media);
+    }
+    // a link card
+    if (d.card && safeHttpUrl(d.card.url)) {
+      const card = socialLink(d.card.url, "orr-social-card");
+      const thumb = socialImg(d.card.thumb, "orr-social-cardimg", "");
+      if (thumb) card.appendChild(thumb);
+      const body = socialEl("span", "orr-social-cardbody");
+      if (d.card.title) body.appendChild(socialEl("span", "orr-social-cardtitle", d.card.title));
+      if (d.card.description) body.appendChild(socialEl("span", "orr-social-carddesc", d.card.description));
+      try { body.appendChild(socialEl("span", "orr-social-carddomain", new URL(d.card.url).hostname.replace(/^www\./, ""))); } catch (e) { /* ignore */ }
+      card.appendChild(body);
+      box.appendChild(card);
+    }
+    // the quoted post (one level)
+    if (!quoted && d.quote) box.appendChild(renderSocialPost(d.quote, label, true));
+    // replies · reposts · likes · view on …
+    if (!quoted) {
+      const foot = socialEl("div", "orr-social-foot");
+      const c = d.counts || {};
+      [["replies", "replies"], ["reposts", "reposts"], ["likes", "likes"]].forEach(([k, word]) => {
+        if (Number.isFinite(c[k])) foot.appendChild(socialEl("span", "orr-social-count", socialCount(c[k]) + " " + (c[k] === 1 ? word.replace(/ies$/, "y").replace(/s$/, "") : word)));
+      });
+      foot.appendChild(socialLink(d.url, "orr-oembed-link", "View on " + label + " ↗"));
+      box.appendChild(foot);
+    }
+    return box;
+  }
   function renderOembedNode(data, href, label) {
     if (!data) return null;
+    if (data.kind === "post") return renderSocialPost(data, label, false);
     if (data.kind === "media") {
       const url = safeHttpUrl(data.url);
       if (!url) return null;
@@ -2976,8 +3155,9 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       .then((res) => {
         if (!gate.isConnected) return;
         const node = res && res.data ? renderOembedNode(res.data, href, label) : null;
-        if (node) gate.replaceWith(node);
-        else fail();
+        if (!node) { fail(); return; }
+        gate.replaceWith(node);
+        if (node.querySelector("video")) { enhanceVideoControls(node); hideVideoControls(node); } // (a tweet's video)
       })
       .catch(fail);
   }
@@ -9224,11 +9404,15 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         // Image lightbox: click an expanded image / gallery image → fullscreen viewer.
         const lbImg = e.target.closest && e.target.closest(".expando img.preview, .orr-gimg, .expando-container img");
         // Skip inline body images (.orr-inline-img) — they keep in-place resize + dblclick-reset.
-        if (lbImg && lbImg.tagName === "IMG" && !lbImg.closest("a[href]") && !lbImg.closest(".orr-inline-img")) {
+        if (lbImg && lbImg.tagName === "IMG" && !lbImg.closest("a[href]") && !lbImg.closest(".orr-inline-img") && !lbImg.classList.contains("orr-social-avatar")) {
           e.preventDefault();
           e.stopPropagation();
           const gal = lbImg.closest(".orr-gallery");
-          if (gal) {
+          const social = lbImg.closest(".orr-social-media"); // (a Bluesky / Twitter/X post's pictures: renderSocialPost)
+          if (social) {
+            const imgs = Array.prototype.slice.call(social.querySelectorAll("img.orr-social-img"));
+            openLightbox(imgs.map((im) => im.getAttribute("data-orr-full") || im.getAttribute("src")), Math.max(0, imgs.indexOf(lbImg)), imgs.map(imgCaption));
+          } else if (gal) {
             const imgs = Array.prototype.slice.call(gal.querySelectorAll(".orr-gimg"));
             openLightbox(imgs.map((im) => im.getAttribute("src")), imgs.indexOf(lbImg), imgs.map(imgCaption));
           } else {

@@ -23,7 +23,8 @@
     "storage"
   ],
   "optional_host_permissions": [
-    "https://embed.bsky.app/*",
+    "https://public.api.bsky.app/*",
+    "https://cdn.syndication.twimg.com/*",
     "https://publish.twitter.com/*",
     "https://giphy.com/*"
   ],

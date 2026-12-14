@@ -1,6 +1,6 @@
 # Privacy Policy — Old Reddit
 
-_Last updated: 2026-12-04_
+_Last updated: 2026-12-14_
 
 **Old Reddit** ("the extension") does **not collect, store, transmit, sell, or
 share any personal data.** It has no analytics, no tracking, no accounts, and no
@@ -74,17 +74,35 @@ website did. Nothing is sent unless you take the action (opening your inbox mark
 the messages it shows as read, as on old Reddit).
 
 These requests go **to Reddit, and only to Reddit.** The extension sends **no data
-to the developer or to any other party**, and contacts no third-party servers.
+to the developer or to any other party**, and contacts no other servers, with one
+exception you have to turn on yourself:
+
+**Bluesky, Twitter/X and Giphy previews (off until you enable them).** Reddit's
+page blocks these sites' own embeds, so a post linking to one shows an "Enable …
+previews" button. Only if you click it, and grant the permission your browser then
+asks for, does the extension fetch the linked post from that site to show it
+inline: Bluesky from `public.api.bsky.app`, Twitter/X from
+`cdn.syndication.twimg.com` (or `publish.twitter.com`), Giphy from `giphy.com`.
+The request names only the post being previewed, and carries no cookies. The
+post's pictures and video then load from the site's own media servers
+(`cdn.bsky.app`, `video.bsky.app`, `pbs.twimg.com`, `video.twimg.com`), like any
+picture on a web page. That site can see your IP address and which post you
+previewed, as with any embed. Previews of posts you don't open aren't fetched.
 
 ## Permissions
 
 - **`storage`** — to save your settings locally (see above).
 - **Host access to `reddit.com`** — to run on Reddit pages and read Reddit's own
-  data to render the old layout. The extension requests access to no other websites.
+  data to render the old layout.
+- **Optional, only if you enable previews:** access to `public.api.bsky.app`
+  (Bluesky), `cdn.syndication.twimg.com` and `publish.twitter.com` (Twitter/X), and
+  `giphy.com` (Giphy), each asked for separately. You can withdraw it in your
+  browser's add-on settings.
 
 ## Third parties
 
-None. No third-party services, SDKs, analytics, or advertising are used.
+No third-party services, SDKs, analytics, or advertising are used. The only other
+sites the extension contacts are the ones whose previews you enable (see above).
 
 ## Changes
 

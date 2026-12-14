@@ -9,7 +9,8 @@
 const api = typeof browser !== "undefined" ? browser : chrome;
 
 const params = new URLSearchParams(location.search);
-const origin = params.get("origin");
+// (one platform's origins: Twitter/X's second is its text-only fallback)
+const origins = params.getAll("origin").filter((o) => /^https:\/\/[a-z0-9.-]+\/\*$/.test(o));
 const label = params.get("label") || "this site";
 
 document.getElementById("title").textContent = "Enable " + label + " previews";
@@ -26,7 +27,7 @@ btn.addEventListener("click", async () => {
   btn.disabled = true;
   status.textContent = "Requesting…";
   try {
-    const granted = origin ? await api.permissions.request({ origins: [origin] }) : false;
+    const granted = origins.length ? await api.permissions.request({ origins }) : false;
     status.textContent = granted ? "Granted — closing…" : "Not granted.";
     setTimeout(() => { try { window.close(); } catch (e) {} }, granted ? 400 : 1200);
   } catch (e) {
