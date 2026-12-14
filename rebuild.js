@@ -2429,11 +2429,46 @@ html.orr-night .orr-oembed-quote { background:#1a1a1b; border-color:#343536; col
    volume/mute controls work — no custom mute button needed) */
 .orr-video-wrap { position:relative; display:inline-block; line-height:0; max-width:100%; }
 .orr-video-wrap video { max-width:100%; }
-/* video niceties: playback-speed + loop controls, shown below the player */
-.orr-vctl { line-height:normal; margin-top:3px; display:flex; gap:5px; }
-.orr-vctl button { background:#eee; color:#333; border:1px solid #ccc; border-radius:3px; font:11px verdana,sans-serif; padding:2px 7px; cursor:pointer; }
-.orr-vctl button:hover { background:#e2e2e2; }
-.orr-vctl .orr-vloop.on { background:#ff4500; color:#fff; border-color:#ff4500; }
+/* the video player's own control bar (addVideoControls), over the bottom of the video */
+.orr-vbar { position:absolute; left:0; right:0; bottom:0; z-index:5; display:flex; align-items:center; gap:2px;
+  padding:22px 6px 4px; background:linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.72)); color:#fff;
+  font:11px/1.2 verdana,arial,sans-serif; opacity:0; transition:opacity .2s; user-select:none; }
+.orr-vhas:hover .orr-vbar, .orr-vhas:has(:focus-visible) .orr-vbar, .orr-vhas.orr-vpaused .orr-vbar, .orr-vhas.orr-vshow .orr-vbar { opacity:1; }
+.orr-vhas.orr-vidle:not(.orr-vpaused):not(.orr-vshow) .orr-vbar { opacity:0; }
+.orr-vhas.orr-vidle:not(.orr-vpaused):not(.orr-vshow) { cursor:none; }
+.orr-vbar button { flex:none; background:none; border:0; color:#fff; height:28px; min-width:28px; padding:0 4px; margin:0;
+  display:inline-flex; align-items:center; justify-content:center; border-radius:3px; cursor:pointer; font:bold 11px verdana,arial,sans-serif; }
+.orr-vbar button:hover, .orr-vbar button:focus-visible { background:rgba(255,255,255,.2); outline:none; }
+.orr-vbar svg { width:18px; height:18px; fill:currentColor; display:block; }
+.orr-vbar .orr-vloop.on { color:#ff4500; }
+.orr-vtime { flex:0 1 auto; min-width:0; overflow:hidden; white-space:nowrap; padding:0 5px; font-variant-numeric:tabular-nums; }
+.orr-vslider { position:relative; display:flex; align-items:center; height:18px; cursor:pointer; outline:none; touch-action:none; }
+.orr-vseek { flex:1 1 auto; min-width:50px; margin:0 6px; }
+.orr-vtrack { position:relative; flex:1; height:4px; background:rgba(255,255,255,.3); border-radius:2px; transition:height .1s; }
+.orr-vslider:hover .orr-vtrack, .orr-vslider.drag .orr-vtrack, .orr-vslider:focus-visible .orr-vtrack { height:6px; }
+.orr-vbuf, .orr-vplayed { position:absolute; left:0; top:0; bottom:0; width:0; border-radius:2px; }
+.orr-vbuf { background:rgba(255,255,255,.4); }
+.orr-vplayed { background:#ff4500; }
+.orr-vknob { position:absolute; top:50%; left:0; width:12px; height:12px; margin:-6px 0 0 -6px; border-radius:50%; background:#fff; transform:scale(0); transition:transform .1s; }
+.orr-vslider:hover .orr-vknob, .orr-vslider.drag .orr-vknob, .orr-vslider:focus-visible .orr-vknob { transform:scale(1); }
+.orr-vtip { position:absolute; bottom:20px; left:0; transform:translateX(-50%); background:rgba(0,0,0,.85); color:#fff; padding:2px 5px; border-radius:3px; white-space:nowrap; pointer-events:none; display:none; }
+.orr-vseek:hover .orr-vtip { display:block; }
+.orr-vvol { display:flex; align-items:center; flex:none; }
+.orr-vvol .orr-vslider { width:0; overflow:hidden; transition:width .15s, margin .15s; }
+.orr-vvol:hover .orr-vslider, .orr-vvol:focus-within .orr-vslider, .orr-vvol .orr-vslider.drag { width:60px; margin:0 6px 0 2px; overflow:visible; }
+.orr-vvol .orr-vplayed { background:#fff; }
+.orr-vspeedwrap { position:relative; flex:none; }
+.orr-vmenu { position:absolute; bottom:32px; right:0; display:none; padding:4px 0; background:rgba(28,28,28,.95); border-radius:4px; box-shadow:0 2px 8px rgba(0,0,0,.5); }
+.orr-vmenu.open { display:block; }
+.orr-vbar .orr-vmenu button { display:block; width:100%; height:auto; padding:4px 16px; text-align:right; border-radius:0; font-weight:normal; }
+.orr-vbar .orr-vmenu button.on { color:#ff4500; font-weight:bold; }
+.orr-vbig { position:absolute; top:50%; left:50%; z-index:4; width:64px; height:64px; margin:-32px 0 0 -32px; padding:0; border:0; border-radius:50%;
+  background:rgba(0,0,0,.6); color:#fff; cursor:pointer; display:none; align-items:center; justify-content:center; }
+.orr-vbig:hover, .orr-vbig:focus-visible { background:#ff4500; outline:none; }
+.orr-vbig svg { width:32px; height:32px; fill:currentColor; margin-left:4px; }
+.orr-vhas.orr-vfresh .orr-vbig { display:flex; }
+.orr-vhas:fullscreen { display:flex; align-items:center; justify-content:center; width:100%; height:100%; background:#000; }
+.orr-vhas:fullscreen video { width:100%; height:100%; max-width:none; max-height:none; object-fit:contain; }
 /* content-width & font-size sliders (Options) */
 html.orr-custom-width body { max-width:var(--orr-content-width); margin-left:auto; margin-right:auto; }
 /* Zoomed in (fewer CSS pixels across), the 300px sidebar used to squeeze posts and comments
@@ -2825,6 +2860,9 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const tag = (document.activeElement && document.activeElement.tagName) || "";
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     if (document.getElementById("orr-lightbox")) return; // the lightbox owns its own keys
+    // a video player (addVideoControls) has Space and ←/→ while it has focus; other keys stay yours
+    if ((e.key === " " || e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+        document.activeElement && document.activeElement.closest && document.activeElement.closest(".orr-vhas")) return;
     // Special / contextual keys (not remappable).
     if (e.key === "Enter") { runKeyAction("open"); return; }
     if (e.key === "Escape") {
@@ -4506,8 +4544,88 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     container.appendChild(fb);
   }
 
-  // ---- video niceties: playback speed, loop, remembered volume ----
-  const VIDEO_SPEEDS = [1, 1.25, 1.5, 2, 0.5];
+  // ---- the video player's control bar: play, seek, time, volume, speed, loop, fullscreen ----
+  // Our own bar over the bottom of the video, in place of the browser's controls: the same on
+  // every video (dash.js or a plain file) and in every browser, with speed and loop in it. It
+  // shows while the pointer is over the video, it has focus, or it's paused; while it plays
+  // it fades after 2s without the pointer moving. Keys while the video has focus: Space/k
+  // play, ←/→ 5s back/forward, ↑/↓ volume, m mute, f fullscreen (handleKeydown stands aside).
+  const VIDEO_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+  const VICON = {
+    play: '<path d="M8 5v14l11-7z"/>',
+    pause: '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>',
+    vol: '<path d="M3 9h4l5-4v14l-5-4H3z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+    mute: '<path d="M3 9h4l5-4v14l-5-4H3z"/><path d="M16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+    loop: '<path d="M17 2.5l3 3-3 3M20 5.5H8a4 4 0 0 0-4 4v1.5M7 21.5l-3-3 3-3M4 18.5h12a4 4 0 0 0 4-4V13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    full: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    unfull: '<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+  };
+  const vIcon = (name) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + VICON[name] + "</svg>";
+  function vTime(s) {
+    s = Number.isFinite(s) && s > 0 ? Math.floor(s) : 0;
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = String(s % 60).padStart(2, "0");
+    return h ? h + ":" + String(m).padStart(2, "0") + ":" + sec : m + ":" + sec;
+  }
+  function vButton(cls, label, icon, onClick) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = cls;
+    b.setAttribute("aria-label", label);
+    b.title = label;
+    if (icon) b.innerHTML = vIcon(icon); // (our own fixed markup)
+    b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); onClick(e); });
+    return b;
+  }
+  // A horizontal slider (0..1): drag or click it; with focus, ←/→ call onStep(-1/+1).
+  function vSlider(cls, label, onSet, onStep) {
+    const el = document.createElement("div");
+    el.className = "orr-vslider " + cls;
+    el.tabIndex = 0;
+    el.setAttribute("role", "slider");
+    el.setAttribute("aria-label", label);
+    el.innerHTML = '<div class="orr-vtrack"><div class="orr-vbuf"></div><div class="orr-vplayed"></div><div class="orr-vknob"></div></div>';
+    const track = el.firstChild, buf = track.children[0], played = track.children[1], knob = track.children[2];
+    const frac = (e) => {
+      const r = track.getBoundingClientRect();
+      return r.width ? Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) : 0;
+    };
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button) return;
+      e.preventDefault();
+      e.stopPropagation();
+      el.focus({ preventScroll: true });
+      try { el.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      el.classList.add("drag");
+      onSet(frac(e));
+      const move = (ev) => onSet(frac(ev));
+      const up = () => {
+        el.classList.remove("drag");
+        el.removeEventListener("pointermove", move);
+        el.removeEventListener("pointerup", up);
+        el.removeEventListener("pointercancel", up);
+      };
+      el.addEventListener("pointermove", move);
+      el.addEventListener("pointerup", up);
+      el.addEventListener("pointercancel", up);
+    });
+    el.addEventListener("click", (e) => e.stopPropagation());
+    el.addEventListener("keydown", (e) => {
+      const d = e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1 : 0;
+      if (!d) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onStep(d);
+    });
+    el.paint = (v, b, text) => {
+      const p = Math.min(1, Math.max(0, v || 0)) * 100 + "%";
+      played.style.width = p;
+      knob.style.left = p;
+      if (b != null) buf.style.width = Math.min(1, Math.max(0, b)) * 100 + "%";
+      if (text != null) el.setAttribute("aria-valuetext", text);
+    };
+    el.frac = frac;
+    return el;
+  }
   function setVideoLoop(on) {
     videoLoopOn = !!on;
     document.querySelectorAll(".orr-video-wrap video, video.orr-directvideo, .expando video").forEach((v) => {
@@ -4516,10 +4634,29 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     });
     ORR.setPrefs({ videoLoop: videoLoopOn });
   }
+  function toggleVideoFullscreen(wrap) {
+    try {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else if (wrap.requestFullscreen) wrap.requestFullscreen().catch(() => {});
+    } catch (e) { /* not allowed */ }
+  }
+  // The page-wide parts, once: a click elsewhere closes an open speed menu; fullscreen icons.
+  let videoBarsWired = false;
+  function wireVideoBars() {
+    if (videoBarsWired) return;
+    videoBarsWired = true;
+    document.addEventListener("pointerdown", (e) => {
+      document.querySelectorAll(".orr-vmenu.open").forEach((m) => { if (!m.parentNode.contains(e.target)) m.classList.remove("open"); });
+    }, true);
+    document.addEventListener("fullscreenchange", () => {
+      document.querySelectorAll(".orr-vhas").forEach((w) => { if (w._orrPaintFull) w._orrPaintFull(); });
+    });
+  }
   function addVideoControls(video) {
     if (!video || video.dataset.orrVctl) return;
     video.dataset.orrVctl = "1";
-    video.loop = videoLoopOn || video.hasAttribute("data-orr-gif"); // GIFs always loop
+    const gif = video.hasAttribute("data-orr-gif"); // (Reddit's GIF-style videos: silent, always loop)
+    video.loop = videoLoopOn || gif;
     try { if (videoSpeed && videoSpeed !== 1) video.playbackRate = videoSpeed; } catch (e) {}
     if (videoVolume != null) { try { video.volume = videoVolume; } catch (e) {} }
     let wrap = video.closest(".orr-video-wrap");
@@ -4529,38 +4666,210 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       if (video.parentNode) video.parentNode.insertBefore(wrap, video);
       wrap.appendChild(video);
     }
-    if (wrap.querySelector(":scope > .orr-vctl")) return; // controls already present
+    if (wrap.querySelector(":scope > .orr-vbar")) return; // controls already present
+    video.controls = false; // (ours instead: see hoverVideo)
+    video.removeAttribute("controls");
+    if (!video.hasAttribute("tabindex")) video.setAttribute("tabindex", "0");
+    wrap.classList.add("orr-vhas");
+    if (video.paused && !video.currentTime && !video.autoplay) wrap.classList.add("orr-vfresh");
+
+    const playPause = () => { if (video.paused || video.ended) video.play().catch(() => {}); else video.pause(); };
+    const seekBy = (d) => {
+      const dur = video.duration;
+      if (!Number.isFinite(dur)) return;
+      video.currentTime = Math.min(dur, Math.max(0, video.currentTime + d));
+    };
+    const setVolume = (v) => {
+      v = Math.min(1, Math.max(0, v));
+      try { video.volume = v; } catch (e) { /* ignore */ }
+      applyVideoMuted(video, v === 0);
+    };
+    const toggleMute = () => {
+      if (video.muted || video.volume === 0) {
+        if (video.volume === 0) { try { video.volume = 0.5; } catch (e) { /* ignore */ } }
+        applyVideoMuted(video, false);
+      } else applyVideoMuted(video, true);
+    };
+
+    const big = vButton("orr-vbig", "play", "play", () => { video.play().catch(() => {}); });
     const bar = document.createElement("div");
-    bar.className = "orr-vctl";
-    const speedBtn = document.createElement("button");
-    speedBtn.type = "button"; speedBtn.className = "orr-vspeed";
-    const paintSpeed = () => { const r = video.playbackRate || 1; speedBtn.textContent = (r % 1 ? r.toFixed(2).replace(/0$/, "") : r) + "×"; speedBtn.title = "playback speed (click to change)"; };
-    paintSpeed();
-    speedBtn.addEventListener("click", (e) => {
-      e.preventDefault(); e.stopPropagation();
-      let i = VIDEO_SPEEDS.indexOf(video.playbackRate || 1);
-      try { video.playbackRate = VIDEO_SPEEDS[(i + 1) % VIDEO_SPEEDS.length]; } catch (err) {}
+    bar.className = "orr-vbar";
+    const playBtn = vButton("orr-vplay", "play", "play", playPause);
+    const time = document.createElement("span");
+    time.className = "orr-vtime";
+    const seek = vSlider("orr-vseek", "seek", (f) => {
+      if (Number.isFinite(video.duration)) video.currentTime = f * video.duration;
+    }, (d) => seekBy(5 * d));
+    const tip = document.createElement("div");
+    tip.className = "orr-vtip";
+    seek.appendChild(tip);
+    seek.addEventListener("pointermove", (e) => {
+      const f = seek.frac(e);
+      tip.textContent = vTime(f * (video.duration || 0));
+      tip.style.left = f * 100 + "%";
     });
-    const loopBtn = document.createElement("button");
-    loopBtn.type = "button"; loopBtn.className = "orr-vloop"; loopBtn.textContent = "↻ loop";
-    const paintLoop = () => { loopBtn.classList.toggle("on", !!video.loop); loopBtn.setAttribute("aria-pressed", video.loop ? "true" : "false"); loopBtn.title = video.loop ? "loop on" : "loop off"; };
-    paintLoop();
-    video._orrPaintLoop = paintLoop;
-    loopBtn.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); setVideoLoop(!video.loop); });
-    bar.appendChild(speedBtn); bar.appendChild(loopBtn);
+    const vol = document.createElement("div");
+    vol.className = "orr-vvol";
+    const muteBtn = vButton("orr-vmute", "mute", "vol", toggleMute);
+    const volSlider = vSlider("orr-vvolume", "volume", setVolume, (d) => setVolume((video.muted ? 0 : video.volume) + 0.1 * d));
+    vol.appendChild(muteBtn);
+    vol.appendChild(volSlider);
+    const speedWrap = document.createElement("div");
+    speedWrap.className = "orr-vspeedwrap";
+    const menu = document.createElement("div");
+    menu.className = "orr-vmenu";
+    menu.setAttribute("role", "menu");
+    const closeMenu = () => menu.classList.remove("open");
+    const speedBtn = vButton("orr-vspeed", "playback speed", null, () => {
+      menu.classList.toggle("open");
+      const on = menu.querySelector("button.on");
+      if (menu.classList.contains("open") && on) on.focus({ preventScroll: true });
+    });
+    speedBtn.setAttribute("aria-haspopup", "menu");
+    VIDEO_SPEEDS.slice().reverse().forEach((r) => {
+      const b = vButton("", r + "×", null, () => {
+        try { video.playbackRate = r; } catch (e) { /* ignore */ }
+        closeMenu();
+        speedBtn.focus({ preventScroll: true });
+      });
+      b.setAttribute("role", "menuitemradio");
+      b.dataset.rate = String(r);
+      b.textContent = r === 1 ? "normal" : r + "×";
+      menu.appendChild(b);
+    });
+    speedWrap.appendChild(menu);
+    speedWrap.appendChild(speedBtn);
+    const loopBtn = vButton("orr-vloop", "loop", "loop", () => setVideoLoop(!video.loop));
+    const fullBtn = vButton("orr-vfull", "fullscreen", "full", () => toggleVideoFullscreen(wrap));
+    bar.appendChild(playBtn);
+    bar.appendChild(time);
+    bar.appendChild(seek);
+    if (!gif) bar.appendChild(vol);
+    bar.appendChild(speedWrap);
+    if (!gif) bar.appendChild(loopBtn);
+    if (wrap.requestFullscreen) bar.appendChild(fullBtn);
+    wrap.appendChild(big);
     wrap.appendChild(bar);
+
+    // ---- painting ----
+    const paintPlay = () => {
+      const paused = video.paused || video.ended;
+      wrap.classList.toggle("orr-vpaused", paused);
+      playBtn.innerHTML = vIcon(paused ? "play" : "pause");
+      playBtn.title = paused ? "play" : "pause";
+      playBtn.setAttribute("aria-label", playBtn.title);
+    };
+    const paintTime = () => {
+      const dur = video.duration, cur = video.currentTime || 0;
+      const known = Number.isFinite(dur) && dur > 0;
+      time.textContent = vTime(cur) + " / " + (known ? vTime(dur) : "–:––");
+      let b = 0;
+      try { if (known && video.buffered.length) b = video.buffered.end(video.buffered.length - 1) / dur; } catch (e) { /* ignore */ }
+      seek.paint(known ? cur / dur : 0, b, vTime(cur) + " of " + (known ? vTime(dur) : "unknown"));
+    };
+    const paintVolume = () => {
+      const muted = video.muted || video.volume === 0;
+      muteBtn.innerHTML = vIcon(muted ? "mute" : "vol");
+      muteBtn.title = muted ? "unmute" : "mute";
+      muteBtn.setAttribute("aria-label", muteBtn.title);
+      volSlider.paint(muted ? 0 : video.volume, null, Math.round((muted ? 0 : video.volume) * 100) + "%");
+    };
+    const paintSpeed = () => {
+      const r = video.playbackRate || 1;
+      speedBtn.textContent = (Math.round(r * 100) / 100) + "×";
+      menu.querySelectorAll("button").forEach((b) => {
+        const on = Number(b.dataset.rate) === r;
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-checked", on ? "true" : "false");
+      });
+    };
+    const paintLoop = () => {
+      loopBtn.classList.toggle("on", !!video.loop);
+      loopBtn.setAttribute("aria-pressed", video.loop ? "true" : "false");
+      loopBtn.title = video.loop ? "loop: on" : "loop: off";
+    };
+    const paintFull = () => {
+      const on = document.fullscreenElement === wrap;
+      fullBtn.innerHTML = vIcon(on ? "unfull" : "full");
+      fullBtn.title = on ? "exit fullscreen" : "fullscreen";
+      fullBtn.setAttribute("aria-label", fullBtn.title);
+    };
+    video._orrPaintLoop = paintLoop;
+    paintPlay(); paintTime(); paintVolume(); paintSpeed(); paintLoop(); paintFull();
+
+    // smooth progress while playing (timeupdate comes only ~4 times a second)
+    let raf = 0;
+    const tick = () => {
+      raf = 0;
+      if (!video.isConnected) return;
+      paintTime();
+      if (!video.paused && !video.ended) raf = requestAnimationFrame(tick);
+    };
+    video.addEventListener("play", () => {
+      wrap.classList.remove("orr-vfresh");
+      paintPlay();
+      if (!raf) raf = requestAnimationFrame(tick);
+    });
+    video.addEventListener("pause", paintPlay);
+    video.addEventListener("ended", paintPlay);
+    ["timeupdate", "durationchange", "loadedmetadata", "progress", "seeked", "emptied"].forEach((t) => video.addEventListener(t, paintTime));
     video.addEventListener("ratechange", () => {
       paintSpeed();
       const r = video.playbackRate || 1;
       if (r !== videoSpeed) { videoSpeed = r; updateUi({ videoSpeed: r }); }
     });
     video.addEventListener("volumechange", () => {
+      paintVolume();
       if (video.volume !== videoVolume) { videoVolume = video.volume; updateUi({ videoVolume: video.volume }); }
+    });
+    wrap._orrPaintFull = paintFull; // (see wireVideoBars)
+
+    // ---- pointer: click plays/pauses, double-click is fullscreen; a tap first shows the bar ----
+    let lastPointer = "mouse", showTimer = 0, idleTimer = 0;
+    const showBar = (ms) => {
+      wrap.classList.add("orr-vshow");
+      clearTimeout(showTimer);
+      showTimer = setTimeout(() => wrap.classList.remove("orr-vshow"), ms);
+    };
+    video.addEventListener("pointerdown", (e) => { lastPointer = e.pointerType || "mouse"; });
+    video.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenu();
+      if (lastPointer !== "mouse" && !wrap.classList.contains("orr-vshow") && !wrap.classList.contains("orr-vpaused")) { showBar(3000); return; }
+      playPause();
+      if (lastPointer !== "mouse") showBar(3000);
+    });
+    video.addEventListener("dblclick", (e) => { e.preventDefault(); e.stopPropagation(); toggleVideoFullscreen(wrap); });
+    wrap.addEventListener("pointermove", (e) => {
+      if (e.pointerType && e.pointerType !== "mouse") return;
+      wrap.classList.remove("orr-vidle");
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => { if (!bar.matches(":hover") && !menu.classList.contains("open")) wrap.classList.add("orr-vidle"); }, 2000);
+    });
+    wrap.addEventListener("pointerleave", () => { clearTimeout(idleTimer); wrap.classList.remove("orr-vidle"); closeMenu(); });
+    bar.addEventListener("click", (e) => e.stopPropagation());
+    wireVideoBars();
+
+    // ---- keys, while focus is in the player ----
+    wrap.addEventListener("keydown", (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key;
+      if (k === "Escape" && menu.classList.contains("open")) { closeMenu(); speedBtn.focus({ preventScroll: true }); }
+      else if (k === " " && e.target.tagName !== "BUTTON") playPause();
+      else if (k === "ArrowLeft" || k === "ArrowRight") seekBy(k === "ArrowRight" ? 5 : -5);
+      else if ((k === "ArrowUp" || k === "ArrowDown") && menu.contains(e.target)) {
+        const items = Array.from(menu.querySelectorAll("button"));
+        const i = items.indexOf(e.target) + (k === "ArrowDown" ? 1 : -1);
+        if (items[i]) items[i].focus({ preventScroll: true });
+      } else return; // (letters and ↑/↓ stay the site's: a click on the video gives it focus)
+      e.preventDefault();
+      e.stopPropagation();
     });
   }
   function enhanceVideoControls(scope) {
     const root = scope && scope.querySelectorAll ? scope : document;
-    try { root.querySelectorAll(".expando video, video.reddit-video, video.orr-directvideo").forEach(addVideoControls); } catch (e) {}
+    try { root.querySelectorAll(".expando video, video.reddit-video, video.orr-directvideo, .orr-oembed video").forEach(addVideoControls); } catch (e) {}
   }
 
   // ---- image lightbox (click an expanded image → fullscreen zoom / pan / paging) ----
@@ -5427,7 +5736,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   // loops) are left alone.
   function hideVideoControls(scope) {
     const root = scope && scope.querySelectorAll ? scope : document;
-    root.querySelectorAll("video[controls]:not([data-orr-hc])").forEach((v) => {
+    root.querySelectorAll("video[controls]:not([data-orr-hc]):not([data-orr-vctl])").forEach((v) => {
       v.dataset.orrHc = "1";
       if (!v.hasAttribute("tabindex")) v.setAttribute("tabindex", "0"); // (still reachable with Tab: see the focus listeners)
       if (!v.matches(":hover")) v.controls = false;
@@ -5436,8 +5745,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   function hoverVideo(el) {
     if (!el || !el.closest) return null;
     const wrap = el.closest(".orr-video-wrap");
-    if (wrap) return wrap.querySelector("video[data-orr-hc]");
-    return el.matches("video[data-orr-hc]") ? el : null;
+    if (wrap) return wrap.classList.contains("orr-vhas") ? null : wrap.querySelector("video[data-orr-hc]"); // (ours has its own bar)
+    return el.matches("video[data-orr-hc]:not([data-orr-vctl])") ? el : null;
   }
 
   // ---- issue #6: recent subs, favorites bar, sort memory, other discussions,
