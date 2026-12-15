@@ -4835,19 +4835,34 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   // Our own bar over the bottom of the video, in place of the browser's controls: the same on
   // every video (dash.js or a plain file) and in every browser, with speed and loop in it. It
   // shows while the pointer is over the video, it has focus, or it's paused; while it plays
-  // it fades after 2s without the pointer moving. Keys while the video has focus: Space/k
-  // play, ←/→ 5s back/forward, ↑/↓ volume, m mute, f fullscreen (handleKeydown stands aside).
+  // it fades after 2s without the pointer moving. Keys while the video has focus: Space plays /
+  // pauses, ←/→ go 5s back/forward (handleKeydown stands aside); other keys stay the site's.
   const VIDEO_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+  // Icons: SVG paths, built as nodes (vIcon). A path's second item: drawn as a line, not filled.
   const VICON = {
-    play: '<path d="M8 5v14l11-7z"/>',
-    pause: '<path d="M6 5h4v14H6zM14 5h4v14h-4z"/>',
-    vol: '<path d="M3 9h4l5-4v14l-5-4H3z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
-    mute: '<path d="M3 9h4l5-4v14l-5-4H3z"/><path d="M16 9.5l5 5M21 9.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
-    loop: '<path d="M17 2.5l3 3-3 3M20 5.5H8a4 4 0 0 0-4 4v1.5M7 21.5l-3-3 3-3M4 18.5h12a4 4 0 0 0 4-4V13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
-    full: '<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
-    unfull: '<path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    play: [["M8 5v14l11-7z"]],
+    pause: [["M6 5h4v14H6zM14 5h4v14h-4z"]],
+    vol: [["M3 9h4l5-4v14l-5-4H3z"], ["M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11", 1]],
+    mute: [["M3 9h4l5-4v14l-5-4H3z"], ["M16 9.5l5 5M21 9.5l-5 5", 1]],
+    loop: [["M17 2.5l3 3-3 3M20 5.5H8a4 4 0 0 0-4 4v1.5M7 21.5l-3-3 3-3M4 18.5h12a4 4 0 0 0 4-4V13", 1]],
+    full: [["M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5", 1]],
+    unfull: [["M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5", 1]],
   };
-  const vIcon = (name) => '<svg viewBox="0 0 24 24" aria-hidden="true">' + VICON[name] + "</svg>";
+  const VLINE = { fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round" };
+  function vIcon(name) {
+    const NS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    VICON[name].forEach(([d, line]) => {
+      const p = document.createElementNS(NS, "path");
+      p.setAttribute("d", d);
+      if (line) Object.keys(VLINE).forEach((k) => p.setAttribute(k, VLINE[k]));
+      svg.appendChild(p);
+    });
+    return svg;
+  }
+  const setVIcon = (el, name) => el.replaceChildren(vIcon(name));
   function vTime(s) {
     s = Number.isFinite(s) && s > 0 ? Math.floor(s) : 0;
     const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = String(s % 60).padStart(2, "0");
@@ -4859,7 +4874,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     b.className = cls;
     b.setAttribute("aria-label", label);
     b.title = label;
-    if (icon) b.innerHTML = vIcon(icon); // (our own fixed markup)
+    if (icon) setVIcon(b, icon);
     b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); onClick(e); });
     return b;
   }
@@ -5042,7 +5057,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const paintPlay = () => {
       const paused = video.paused || video.ended;
       wrap.classList.toggle("orr-vpaused", paused);
-      playBtn.innerHTML = vIcon(paused ? "play" : "pause");
+      setVIcon(playBtn, paused ? "play" : "pause");
       playBtn.title = paused ? "play" : "pause";
       playBtn.setAttribute("aria-label", playBtn.title);
     };
@@ -5056,7 +5071,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     };
     const paintVolume = () => {
       const muted = video.muted || video.volume === 0;
-      muteBtn.innerHTML = vIcon(muted ? "mute" : "vol");
+      setVIcon(muteBtn, muted ? "mute" : "vol");
       muteBtn.title = muted ? "unmute" : "mute";
       muteBtn.setAttribute("aria-label", muteBtn.title);
       volSlider.paint(muted ? 0 : video.volume, null, Math.round((muted ? 0 : video.volume) * 100) + "%");
@@ -5077,7 +5092,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     };
     const paintFull = () => {
       const on = document.fullscreenElement === wrap;
-      fullBtn.innerHTML = vIcon(on ? "unfull" : "full");
+      setVIcon(fullBtn, on ? "unfull" : "full");
       fullBtn.title = on ? "exit fullscreen" : "fullscreen";
       fullBtn.setAttribute("aria-label", fullBtn.title);
     };
