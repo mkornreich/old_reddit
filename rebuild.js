@@ -1686,7 +1686,7 @@
   }
 
   globalThis.ORR_REBUILD = {
-    esc, formatAge, exactTime, thumbnailHtml, isImageUrl, postExpando, buildItem, tabmenuHtml, navButtonsHtml, timeMenuHtml, buildBody,
+    nameKey, esc, formatAge, exactTime, thumbnailHtml, isImageUrl, postExpando, buildItem, tabmenuHtml, navButtonsHtml, timeMenuHtml, buildBody,
     bucketForDays, bucketForHours, daysSince, hoursSince, shareLinkFor, buildSharePanel, postType, foldReadSubtrees,
     formatNumber, scoreText, thumbZoomSrc, oldSubFromHtml, buildOldSidebar, buildSidebar, commentSortMenuHtml, childrenOf, buildMore, buildComment, buildCommentTree, buildCommentsBody,
     userTabmenuHtml, buildUserComment, buildUserPage, buildUserSidebar,
@@ -3450,9 +3450,9 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   }
   function toggleFavoriteSub(sub) {
     if (!sub) return;
-    const key = sub.toLowerCase();
+    const key = nameKey(sub);
     const list = (dataCache.favoriteSubs || []).filter(Boolean);
-    const idx = list.findIndex((s) => s.toLowerCase() === key);
+    const idx = list.findIndex((s) => nameKey(s) === key);
     if (idx >= 0) list.splice(idx, 1);
     else list.push(sub);
     dataCache.favoriteSubs = list;
@@ -4132,7 +4132,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   }
   // Combined listing (r/a+b): Reddit has no about data for it — name, favorites, default sort.
   function showComboCard(card, anchor, name) {
-    const isFav = (dataCache.favoriteSubs || []).some((s) => s && s.toLowerCase() === name.toLowerCase());
+    const isFav = (dataCache.favoriteSubs || []).some((s) => s && nameKey(s) === nameKey(name));
     card.innerHTML =
       `<b>r/${esc(name)}</b><br>${esc(name.split("+").length)} subreddits combined` +
       `<br><span class="orr-favbtn" data-fav-sub="${esc(name)}">${isFav ? "remove from favorites" : "add to favorites"}</span>` +
@@ -4155,10 +4155,27 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const time = t === "lastvisit" ? "since last visit" : t ? (TIMES.find(([v]) => v === t) || [t, t])[1] : "";
     return sort + (time ? " (" + time + ")" : "");
   }
+  // A subreddit's name as a key (per-subreddit preferences, favorites, visits): lower case, and
+  // for a combined r/a+b its names in alphabetical order. Reddit now sends a combined listing
+  // to that order (r/technology+hardware → 301 → r/hardware+technology), so a rule written
+  // "technology+hardware: sort=new" (Options' own example) stopped applying on its page, and a
+  // favorite saved that way showed "add to favorites" there.
+  function nameKey(sub) {
+    const s = String(sub || "").toLowerCase();
+    return s.indexOf("+") >= 0 ? s.split("+").filter(Boolean).sort().join("+") : s;
+  }
+  // The per-subreddit preferences for `sub`, whichever way round its rule is written.
+  function subPrefOf(sub) {
+    const all = dataCache.subPrefs || {};
+    const k = nameKey(sub);
+    if (Object.prototype.hasOwnProperty.call(all, k)) return all[k];
+    const other = Object.keys(all).find((x) => nameKey(x) === k);
+    return other ? all[other] : null;
+  }
   function defaultSortHtml(sub) {
     const cur = currentSubSort(sub);
     if (!cur) return "";
-    const sp = (dataCache.subPrefs || {})[String(sub).toLowerCase()] || {};
+    const sp = subPrefOf(sub) || {};
     const isDefault = (sp.sort || "hot") === cur.sort && (!cur.t || (sp.t || "day") === cur.t);
     const label = esc(sortLabel(cur.sort, cur.t));
     if (isDefault) return `<br><span class="orr-defsort-on">default sort: <b>${label}</b> &#10003;</span>`;
@@ -4166,9 +4183,10 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       ` title="Open r/${esc(sub)} sorted like this from now on (when you go to it directly)">make <b>${label}</b> the default sort</span>`;
   }
   function setDefaultSort(sub, sort, t, quiet) {
-    const key = String(sub).toLowerCase();
+    const key = nameKey(sub);
     const all = Object.assign({}, dataCache.subPrefs || {});
-    const prev = all[key] ? Object.assign({}, all[key]) : null;
+    const prev = subPrefOf(sub) ? Object.assign({}, subPrefOf(sub)) : null;
+    Object.keys(all).forEach((x) => { if (nameKey(x) === key) delete all[x]; }); // (the rule written the other way round: replaced)
     const sp = Object.assign({}, prev || {});
     if (sort === "hot") { delete sp.sort; delete sp.t; } // hot is the normal default
     else { sp.sort = sort; if (t) sp.t = t; else delete sp.t; }
@@ -6193,8 +6211,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   function applySubPrefs() {
     let r;
     try { const u = new URL(location.href); r = ORR.isListingRoute(u) || ORR.isCommentsRoute(u); } catch (e) { return; }
-    const sub = r && r.sub ? String(r.sub).toLowerCase() : null;
-    const sp = sub ? (dataCache.subPrefs || {})[sub] : null;
+    const sp = r && r.sub ? subPrefOf(r.sub) : null;
     if (!sp) return;
     if (sp.night) document.documentElement.classList.add("orr-night"); // force-on (never removes)
     if (sp.autoExpand) {
@@ -7883,7 +7900,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     };
     // A visit to the subreddit (see startVisit): its sort tabs, its threads, links out of
     // those and Back again are all one visit.
-    const subKey = route.scope === "sub" && route.sub ? route.sub.toLowerCase() : null;
+    const subKey = route.scope === "sub" && route.sub ? nameKey(route.sub) : null;
     const arriving = !!subKey && !inVisit("orrVisits", subKey);
     const tracked = !!subKey && !/^(all|popular)$/.test(subKey);
     // when your previous visit to this subreddit ended (0 = first): "since last visit" on top
@@ -7895,7 +7912,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     // Per-subreddit default sort/time for a bare /r/{sub}, when a visit starts. Not within
     // one: the "hot" tab's href is the same bare URL (it would bounce straight back to the
     // default), and Back/Forward gives you the page you left.
-    const sp = arriving ? (dataCache.subPrefs || {})[subKey] : null;
+    const sp = arriving ? subPrefOf(subKey) : null;
     if (sp && sp.sort && sp.sort !== "hot" && /^\/r\/[^/]+\/?$/.test(url.pathname) && !params.after && !params.before && !params.t && !params.days && !params.hours) {
       route.sort = sp.sort;
       route.basePath = "/r/" + route.sub + "/" + sp.sort;
