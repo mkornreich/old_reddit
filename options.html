@@ -161,8 +161,8 @@
   </label>
 
   <section class="orr-filters">
-    <h2>Read threads</h2>
-    <p class="orr-filters-hint">Threads whose comments you've opened count as read: their titles grey out, and listings show "N new" when comments were added since.</p>
+    <h2>Read threads and subreddit visits</h2>
+    <p class="orr-filters-hint">Threads whose comments you've opened count as read: their titles grey out, and listings show "N new" when comments were added since. A subreddit's "since last visit" (on top/controversial) shows the posts submitted since you last looked at its listing, rounded up to the next hour. A visit lasts until you go back past where it started or close the tab: links you follow from it, and Back again, are still the same visit.</p>
     <label class="orr-row">
       <span class="orr-row-text">
         <span class="orr-row-title">Hide already-read posts</span>
@@ -181,14 +181,14 @@
     </label>
     <label class="orr-row">
       <span class="orr-row-text">
-        <span class="orr-row-title">Keep read thread data while logged out</span>
-        <span class="orr-row-sub">Which threads you've read (and their comment counts, for "N new"). Off: while you're logged out, they're forgotten when the browser closes. On: kept on this device. Logged in, they're always kept. Clearing the browser's history or site data doesn't delete them; "Clear read thread data" below does.</span>
+        <span class="orr-row-title">Keep read threads and subreddit visits while logged out</span>
+        <span class="orr-row-sub">Which threads you've read (and their comment counts, for "N new"), and when you last visited each subreddit (for "since last visit"). Off: while you're logged out, they're forgotten when the browser closes. On: kept on this device. Logged in, they're always kept. Clearing the browser's history or site data doesn't delete them; "Clear read threads and subreddit visits" below does.</span>
       </span>
       <input type="checkbox" id="keepReadData">
       <span class="orr-switch" aria-hidden="true"></span>
     </label>
     <div class="orr-data-btns">
-      <button type="button" id="clear-read-btn" class="orr-btn">Clear read thread data…</button>
+      <button type="button" id="clear-read-btn" class="orr-btn">Clear read threads and subreddit visits…</button>
     </div>
     <p class="orr-filters-hint" id="clear-read-status" role="status"></p>
   </section>
@@ -242,7 +242,7 @@
 
   <section class="orr-filters">
     <h2>Per-subreddit preferences</h2>
-    <p class="orr-filters-hint">One subreddit per line. Tokens: <code>night</code>, <code>expand</code>, <code>sort=hot|new|top|rising|controversial</code>, <code>t=hour|day|week|month|year|all</code>. Example: <code>askreddit: night, sort=top, t=week</code>. Combined subreddits work too (<code>technology+hardware: sort=new</code>). Shortcut for the sort: on a subreddit, hover its name at the top and choose "make … the default sort".</p>
+    <p class="orr-filters-hint">One subreddit per line. Tokens: <code>night</code>, <code>expand</code>, <code>sort=hot|new|top|rising|controversial</code>, <code>t=hour|day|week|month|year|all|lastvisit</code> (<code>lastvisit</code>: posts since your previous visit to that subreddit). Example: <code>askreddit: night, sort=top, t=week</code>. Combined subreddits work too (<code>technology+hardware: sort=new</code>). Shortcut for the sort: on a subreddit, hover its name at the top and choose "make … the default sort".</p>
     <label class="orr-field"><span>Rules</span><textarea id="sub-prefs" rows="4" placeholder="pics: night, expand&#10;programming: sort=new"></textarea></label>
   </section>
 

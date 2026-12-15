@@ -264,7 +264,7 @@
     });
   }
 
-  // ---- read-thread records: "Keep read thread data while logged out" and "Clear read thread data" ----
+  // ---- read-thread records: "Keep read threads and subreddit visits while logged out" and "Clear read threads and subreddit visits" ----
   // Which threads and posts you've read (+ comment counts for "N new"). Logged in, they're kept
   // on disk (threadVisits, visitedPosts in storage.local). Logged out, they're in the browser
   // session's memory (storage.session) — or, opted in, on disk under their own names (KEPT_KEYS),
@@ -272,8 +272,8 @@
   // can reach the session's memory, so it moves/clears them itself, right away; orrReadsMoved
   // tells open Reddit tabs to re-read theirs (rebuild.js rereadReadRecords, which also moves
   // anything a tab wrote to the wrong side while the switch was flipping).
-  const READ_KEYS = ["threadVisits", "visitedPosts"];
-  const KEPT_KEYS = ["keptThreadVisits", "keptVisitedPosts"];
+  const READ_KEYS = ["threadVisits", "visitedPosts", "subVisits"];
+  const KEPT_KEYS = ["keptThreadVisits", "keptVisitedPosts", "keptSubVisits"];
   async function moveReadRecords(keep) {
     if (!api.storage.session) return;
     try {
@@ -295,12 +295,12 @@
   const clearReadStatus = document.getElementById("clear-read-status");
   if (clearReadBtn) {
     clearReadBtn.addEventListener("click", async () => {
-      if (!window.confirm("Delete the record of which threads and posts you've read (and their comment counts for \"N new\")? This can't be undone.")) return;
+      if (!window.confirm("Delete the record of which threads and posts you've read (and their comment counts for \"N new\") and when you last visited each subreddit? This can't be undone.")) return;
       try {
         await api.storage.local.remove(READ_KEYS.concat(KEPT_KEYS));
         if (api.storage.session) await api.storage.session.remove(READ_KEYS);
         await api.storage.local.set({ orrReadsMoved: Date.now() });
-        if (clearReadStatus) clearReadStatus.textContent = "Read thread data cleared. Reload open Reddit tabs to see it.";
+        if (clearReadStatus) clearReadStatus.textContent = "Read threads and subreddit visits cleared. Reload open Reddit tabs to see it.";
       } catch (e) {
         if (clearReadStatus) clearReadStatus.textContent = "Couldn't clear: " + ((e && e.message) || e);
       }

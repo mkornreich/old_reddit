@@ -126,7 +126,7 @@ function requestViaPopup(platform) {
 }
 
 // The record keys the content script may keep in storage.session (see "orr-session" below).
-const SESSION_KEY_RE = /^(threadVisits|visitedPosts|collapsedComments|commentSorts|recentSubs|over18|rl429|rl429site|orrSubThemeIdx|orrSubTheme:[^\s]{1,100})$/;
+const SESSION_KEY_RE = /^(threadVisits|visitedPosts|subVisits|collapsedComments|commentSorts|recentSubs|over18|rl429|rl429site|orrSubThemeIdx|orrSubTheme:[^\s]{1,100})$/;
 if (api.runtime && api.runtime.onMessage) {
   api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg) return;

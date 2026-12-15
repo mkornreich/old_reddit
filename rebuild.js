@@ -635,23 +635,45 @@
     return h > 0 ? Math.floor(Date.now() / 1000) - h * 3600 : null;
   }
   // Unified custom-window helpers (hours wins over days if both are present).
+  // t=lastvisit: since your previous visit to the subreddit (params.lastVisit, unix s), rounded
+  // up to whole hours, like "past N hours": within the hour, Reddit's own "past hour"; longer,
+  // the smallest range covering it, cut off at N hours. (Not the exact time: a top listing
+  // ranks a post from minutes ago far down, so cutting a range at minutes leaves little.)
+  // A first visit (no lastVisit) is "past 24 hours", top's default.
+  function lastVisitHours(params) {
+    return Math.max(1, Math.ceil((Date.now() / 1000 - params.lastVisit) / 3600));
+  }
   function windowBucket(params) {
+    if (params.t === "lastvisit") {
+      if (!params.lastVisit) return "day";
+      const h = lastVisitHours(params);
+      return h <= 1 ? "hour" : bucketForHours(h);
+    }
     return params.hours ? bucketForHours(params.hours) : (params.days ? bucketForDays(params.days) : null);
   }
   function windowSince(params) {
+    if (params.t === "lastvisit") {
+      const h = params.lastVisit ? lastVisitHours(params) : 0;
+      return h > 1 ? hoursSince(h) : null; // (within the hour: Reddit's "past hour" as it is)
+    }
     return params.hours ? hoursSince(params.hours) : daysSince(params.days);
   }
 
-  function timeMenuHtml(route, currentT, currentDays, currentHours) {
+  function timeMenuHtml(route, currentT, currentDays, currentHours, lastVisit, nowMs) {
     const customDays = parseInt(currentDays, 10);
     const customHours = parseInt(currentHours, 10);
     const custom = customDays > 0 || customHours > 0;
     const t = custom ? null : (currentT || "day"); // reddit's default for top/controversial
     const boldSel = ' style="font-weight:bold;text-decoration:underline"';
-    const links = TIMES.map(([val, label]) => {
+    let links = TIMES.map(([val, label]) => {
       const sel = val === t;
       return `<a href="${route.basePath}/?t=${val}"${sel ? boldSel : ""}>${label}</a>`;
     }).join(' <span class="separator">&middot;</span> ');
+    // "since last visit": a subreddit's own listing only (see windowBucket)
+    if (route.scope === "sub" && route.sub && !/^(all|popular)$/i.test(route.sub)) {
+      links += ` <span class="separator">&middot;</span> <a href="${route.basePath}/?t=lastvisit"${t === "lastvisit" ? boldSel : ""}` +
+        ` title="Posts submitted since your previous visit to this subreddit, rounded up to the next hour">since last visit${lastVisit ? " (" + esc(formatAge(lastVisit, nowMs)) + ")" : ""}</a>`;
+    }
     // Custom "last N hours/days" windows — filtered client-side from the nearest bucket.
     // Hours fill the gap between Reddit's "past hour" and "past 24 hours".
     const customField =
@@ -694,7 +716,7 @@
       `<div class="side" role="complementary">${sideSearchHtml(route)}</div>` +
       `<a name="content"></a>` +
       `<div class="content" role="main">` +
-      (route.sort === "top" || route.sort === "controversial" ? timeMenuHtml(route, opts.t, opts.days, opts.hours) : "") +
+      (route.sort === "top" || route.sort === "controversial" ? timeMenuHtml(route, opts.t, opts.days, opts.hours, opts.lastVisit, opts.nowMs) : "") +
       `<div id="siteTable" class="sitetable linklisting">` +
       (items || `<p id="noresults" class="error">there doesn't seem to be anything here</p>`) +
       `</div>` +
@@ -1778,14 +1800,17 @@
   // still there (2026-12-03) — a browser never clears an add-on's storage. Firefox gives
   // content scripts no storage.session, so it's reached through the background. Not sure
   // you're logged in (Reddit refusing me.json for now) counts as logged out.
-  // One exception, if you opt in ("Keep read thread data while logged out", keepReadOn): the
+  // One exception, if you opt in ("Keep read threads and subreddit visits while logged out", keepReadOn): the
   // threads and posts you open while logged out (READ_KEYS) are kept on disk too, under their
   // own names (KEPT: the "kept" place), so switching it off can move just those back into the
   // session's memory and leave what was written down while logged in where it is.
   // dataCache holds what a page reads: all of it together (act.local + act.kept + act.session).
-  const ACT_KEYS = ["threadVisits", "visitedPosts", "collapsedComments", "commentSorts", "recentSubs"];
-  const READ_KEYS = ["threadVisits", "visitedPosts"];
-  const KEPT = { threadVisits: "keptThreadVisits", visitedPosts: "keptVisitedPosts" };
+  // (subVisits: when you last visited each subreddit — reading history like threadVisits, for
+  // "since last visit" on top/controversial)
+  const ACT_KEYS = ["threadVisits", "visitedPosts", "subVisits", "collapsedComments", "commentSorts", "recentSubs"];
+  const READ_KEYS = ["threadVisits", "visitedPosts", "subVisits"];
+  const KEPT = { threadVisits: "keptThreadVisits", visitedPosts: "keptVisitedPosts", subVisits: "keptSubVisits" };
+  const READ_NULLS = () => Object.fromEntries(READ_KEYS.map((k) => [k, null]));
   const act = { local: {}, kept: {}, session: {} };
   const sessionArea = {
     get: (keys) => Promise.resolve(api.runtime.sendMessage({ type: "orr-session", op: "get", keys }))
@@ -1842,7 +1867,7 @@
         const old = there !== here && act[there][key];
         if (!old || !Object.prototype.hasOwnProperty.call(old, id)) continue;
         // (what's stored there now, not this page's copy: another tab or the Options page may
-        // have changed it since, e.g. "Clear read thread data")
+        // have changed it since, e.g. "Clear read threads and subreddit visits")
         const c = await areaOf(there).get({ [key]: null }).catch(() => ({}));
         const o = Object.assign({}, (c && c[key]) || {});
         delete o[id];
@@ -1866,6 +1891,80 @@
       }
     }).catch(() => {});
   }
+  // Visits, as a stack: a visit to a subreddit or a thread lasts while you stay "above" it in
+  // this tab's history — its sort tabs, links out of it and Back again — and ends when you go
+  // back past where it started (or close the tab). Each history entry notes the visits it
+  // belongs to, in history.state (which the browser keeps with the entry across Back/Forward,
+  // reloads and other sites): kind → { id → when your previous visit ended (unix s, 0 = none) }.
+  // Kinds: orrVisits (subreddits, see loadListing), orrThreads (threads, see markNewComments).
+  // Pages opened from an entry inherit its notes (visitState); a page without a note for its
+  // subreddit/thread (typed, bookmarked, a new tab, a link from outside the visit) starts one.
+  //
+  // Reddit's router, still running under the page, replaces history.state with its own as
+  // it follows along, dropping these notes. So this page keeps the current entry's notes
+  // itself (entryVisits) and puts them back whenever they go missing (keepVisits). They're
+  // read from the entry only when the page lands on it: a fresh load (bootState, taken
+  // before Reddit's scripts run) or Back/Forward (the popstate event's own state).
+  const VISIT_KINDS = ["orrVisits", "orrThreads"];
+  function pickVisits(state) {
+    const out = {};
+    if (state && typeof state === "object") {
+      VISIT_KINDS.forEach((k) => { const v = state[k]; if (v && typeof v === "object") out[k] = Object.assign({}, v); });
+    }
+    return out;
+  }
+  const bootState = (() => { try { return history.state; } catch (e) { return null; } })();
+  let entryVisits = pickVisits(bootState);
+  function visitsOf(kind) {
+    return entryVisits[kind] || {};
+  }
+  function inVisit(kind, id) {
+    return Object.prototype.hasOwnProperty.call(visitsOf(kind), id);
+  }
+  // The state for a page opened from this one: it's still within the same visits.
+  function visitState() {
+    keepVisits(); // (this entry's notes too, for coming Back to it)
+    return Object.keys(entryVisits).length ? pickVisits(entryVisits) : null;
+  }
+  // Put this entry's notes (back) on it — all of them, or (force false) only the kinds the
+  // entry has lost. (Not a navigation for Reddit's router: see ownAddressFix.)
+  function keepVisits(force) {
+    let s = null;
+    try { s = history.state; } catch (e) { /* none */ }
+    s = s && typeof s === "object" ? s : null;
+    if (!force && VISIT_KINDS.every((k) => !entryVisits[k] || (s && s[k] && typeof s[k] === "object"))) return;
+    ownAddressFix = true;
+    try { history.replaceState(Object.assign({}, s || {}, entryVisits), ""); } catch (e) {
+      try { history.replaceState(pickVisits(entryVisits), ""); } catch (e2) { /* ignore */ } // (Reddit's state won't copy)
+    }
+    ownAddressFix = false;
+  }
+  function landedOnEntry(state) {
+    entryVisits = pickVisits(state);
+  }
+  // Start a visit on this history entry (kept: the 100 newest of a kind).
+  function startVisit(kind, id, since) {
+    const v = Object.assign({}, visitsOf(kind));
+    delete v[id];
+    v[id] = since;
+    const ids = Object.keys(v);
+    if (ids.length > 100) ids.slice(0, ids.length - 100).forEach((k) => delete v[k]);
+    entryVisits[kind] = v;
+    keepVisits(true);
+  }
+  try {
+    // Reddit's router replaced the entry's state: put the notes back right away (the 1s
+    // check in watchNativeNavigation covers browsers without the Navigation API).
+    if (typeof navigation !== "undefined" && navigation && navigation.addEventListener) {
+      navigation.addEventListener("currententrychange", (e) => {
+        if (ownAddressFix) return;
+        if (e.navigationType === "replace") setTimeout(() => { if (active) keepVisits(false); }, 0);
+        // a new entry: ours carry visitState(); one Reddit's router adds has no notes
+        else if (e.navigationType === "push") landedOnEntry(history.state);
+      });
+    }
+  } catch (e) { /* no Navigation API */ }
+  window.addEventListener("pagehide", () => { if (active) keepVisits(false); }); // (leaving for another site, reload)
   function forgetRecords(key) {
     dataCache[key] = key === "recentSubs" ? [] : {};
     act.local[key] = act.session[key] = dataCache[key];
@@ -1877,7 +1976,7 @@
   let sessionAtStart = {};
   async function loadData() {
     const [d, s, kept] = await Promise.all([ORR.getData(), sessionArea.get(ACT_KEYS.concat(["rl429", "rl429site", "over18"])),
-      keptArea.get({ threadVisits: null, visitedPosts: null }).catch(() => ({}))]);
+      keptArea.get(READ_NULLS()).catch(() => ({}))]);
     sessionAtStart = s || {};
     ACT_KEYS.forEach((k) => {
       act.local[k] = d[k];
@@ -1928,15 +2027,15 @@
     } catch (e) { recordsMoveDone = false; }
   }
 
-  // "Keep read thread data while logged out" was switched, or the Options page moved or cleared
-  // the read-thread records ("Clear read thread data"): re-read all three places, so this page's
+  // "Keep read threads and subreddit visits while logged out" was switched, or the Options page moved or cleared
+  // the read-thread records ("Clear read threads and subreddit visits"): re-read all three places, so this page's
   // copy can't write old entries back. And whatever is on the wrong side of the switch moves
   // across: with it off, kept ones left on disk (one this page wrote while it was being switched
   // off, or from an imported settings file) go to the session's memory; with it on, the
   // session's go to the kept place. (Queued behind this page's own writes.)
   function rereadReadRecords() {
     recordQueue = recordQueue.then(async () => {
-      const nulls = { threadVisits: null, visitedPosts: null };
+      const nulls = READ_NULLS();
       const [l, k, s] = await Promise.all([api.storage.local.get(nulls), keptArea.get(nulls), sessionArea.get(READ_KEYS)]);
       const [from, to] = keepReadOn ? [s, k] : [k, s];
       const moving = READ_KEYS.filter((x) => from[x] && Object.keys(from[x]).length);
@@ -3392,9 +3491,16 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     // baseline this visit just created" instead of "the baseline as it stood
     // before this visit started," making anything correctly flagged new on
     // the first render stop being flagged the moment you change sort.
-    if (!commentsResortInPlace) {
+    //
+    // Nor within the same visit to the thread (see startVisit): coming Back from a link in
+    // its comments reloads the page, and by then the record below holds this visit's own
+    // start, which would make everything look read. The baseline the visit started with
+    // stays on its history entry.
+    if (inVisit("orrThreads", t3)) curThreadLast = visitsOf("orrThreads")[t3] || 0;
+    else if (!commentsResortInPlace) {
       const rec = dataCache.threadVisits[t3];
       curThreadLast = typeof rec === "number" ? rec : (rec && rec.t) || 0; // old (number) or new ({t,c})
+      startVisit("orrThreads", t3, curThreadLast);
     }
     if (curThreadLast) {
       flagNewComments(document);
@@ -3510,6 +3616,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (dataCache.visitedPosts && dataCache.visitedPosts[t3]) { putRecord("visitedPosts", t3); changed = true; }
     if (!changed) return;
     curThreadLast = 0;
+    startVisit("orrThreads", t3, 0); // (and Back to this page in the same visit stays unread)
     const area = document.querySelector(".commentarea");
     if (area) area.classList.remove("orr-visited-before");
     document.querySelectorAll(".thing.comment.orr-new").forEach((c) => c.classList.remove("orr-new"));
@@ -3827,7 +3934,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     return { sort, t };
   }
   function sortLabel(sort, t) {
-    const time = t ? (TIMES.find(([v]) => v === t) || [t, t])[1] : "";
+    const time = t === "lastvisit" ? "since last visit" : t ? (TIMES.find(([v]) => v === t) || [t, t])[1] : "";
     return sort + (time ? " (" + time + ")" : "");
   }
   function defaultSortHtml(sub) {
@@ -5531,7 +5638,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const u = new URL(path, location.origin);
     scrollPositions[scrollKey()] = window.scrollY;
     historyNavKey = null;
-    history.pushState(null, "", u.pathname + u.search);
+    history.pushState(visitState(), "", u.pathname + u.search);
     window.scrollTo(0, 0);
     loadPage(u, false);
   }
@@ -6875,14 +6982,15 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   // tries in a row (Reddit refusing this connection, say), leave it be until a reload.
   let fallbackStreak = 0;
   let nativeNavWatched = false;
+  let nativeNavLast = null; // the URL the watcher last saw (our own replaceState updates it too)
   function watchNativeNavigation() {
     if (nativeNavWatched) return;
     nativeNavWatched = true;
-    let last = location.pathname + location.search;
+    nativeNavLast = location.pathname + location.search;
     const check = () => {
       const here = location.pathname + location.search;
-      if (here === last) return;
-      last = here;
+      if (here === nativeNavLast) return;
+      nativeNavLast = here;
       if (active || fallbackStreak >= 3 || location.hash === "#orr-native") return;
       const url = new URL(location.href);
       if (!isRebuiltRoute(url)) return;
@@ -6894,7 +7002,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     try {
       if (typeof navigation !== "undefined" && navigation.addEventListener) navigation.addEventListener("navigatesuccess", () => setTimeout(check, 0));
     } catch (e) { /* no Navigation API */ }
-    setInterval(check, 1000); // (and for history changes the Navigation API doesn't report)
+    setInterval(() => { if (active) keepVisits(false); check(); }, 1000); // (and for history changes the Navigation API doesn't report)
   }
 
   function replaceBody(body, title) {
@@ -6923,7 +7031,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   function renderInto(route, json, params) {
     const startCount = params.after ? parseInt(params.count || "25", 10) : 0;
     const sinceUtc = windowSince(params); // custom "last N hours/days" window (null otherwise)
-    const body = buildBody(route, json, { startCount, t: params.t, days: params.days, hours: params.hours, sinceUtc, me: meCached });
+    const body = buildBody(route, json, { startCount, t: params.t, days: params.days, hours: params.hours, lastVisit: params.lastVisit, sinceUtc, me: meCached });
     const sub = route.scope === "front" ? "reddit" : "r/" + route.sub;
     replaceBody(body, sub + " — old reddit");
     patchHeader();
@@ -6937,7 +7045,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const count0 = startCount + kids0.length; // match buildBody's displayed count so ranks stay continuous
     setupInfinite(
       async (after, count) => {
-        const j = await fetchListing(route, { after, count, t: params.t, days: params.days, hours: params.hours });
+        const j = await fetchListing(route, { after, count, t: params.t, days: params.days, hours: params.hours, lastVisit: params.lastVisit });
         // Skip posts already on the page: "hot" re-ranks between page fetches, so a
         // post can resurface on a later page (seen live on busy subs).
         let kids = (((j && j.data) || {}).children || []).filter((c) => c.kind === "t3" && !document.getElementById("thing_" + c.data.name));
@@ -7269,15 +7377,29 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       days: url.searchParams.get("days"),
       hours: url.searchParams.get("hours"),
     };
-    // Per-subreddit default sort/time: only on the FIRST load of a bare /r/{sub}
-    // (typed/bookmarked/external). Not on SPA navs — otherwise the "hot" tab, whose
-    // href is the same bare URL, would bounce straight back to the default sort.
-    const sp = firstLoad && route.scope === "sub" && route.sub ? (dataCache.subPrefs || {})[route.sub.toLowerCase()] : null;
+    // A visit to the subreddit (see startVisit): its sort tabs, its threads, links out of
+    // those and Back again are all one visit.
+    const subKey = route.scope === "sub" && route.sub ? route.sub.toLowerCase() : null;
+    const arriving = !!subKey && !inVisit("orrVisits", subKey);
+    const tracked = !!subKey && !/^(all|popular)$/.test(subKey);
+    // when your previous visit to this subreddit ended (0 = first): "since last visit" on top
+    const since = arriving ? (tracked && Number((dataCache.subVisits || {})[subKey])) || 0 : visitsOf("orrVisits")[subKey] || 0;
+    if (arriving) startVisit("orrVisits", subKey, since);
+    // subVisits[sub]: when you last looked at its listing (unix s) — where this visit ends, so far
+    if (tracked) putRecord("subVisits", subKey, Math.floor(nowMsNow() / 1000), 500);
+    params.lastVisit = tracked ? since : 0;
+    // Per-subreddit default sort/time for a bare /r/{sub}, when a visit starts. Not within
+    // one: the "hot" tab's href is the same bare URL (it would bounce straight back to the
+    // default), and Back/Forward gives you the page you left.
+    const sp = arriving ? (dataCache.subPrefs || {})[subKey] : null;
     if (sp && sp.sort && sp.sort !== "hot" && /^\/r\/[^/]+\/?$/.test(url.pathname) && !params.after && !params.before && !params.t && !params.days && !params.hours) {
       route.sort = sp.sort;
       route.basePath = "/r/" + route.sub + "/" + sp.sort;
       if (sp.t && (sp.sort === "top" || sp.sort === "controversial")) params.t = sp.t;
-      try { history.replaceState(null, "", route.basePath + "/" + (params.t ? "?t=" + params.t : "")); } catch (e) {}
+      try {
+        history.replaceState(history.state, "", route.basePath + "/" + (params.t ? "?t=" + params.t : ""));
+        nativeNavLast = location.pathname + location.search; // (ours: not new Reddit navigating)
+      } catch (e) {}
     }
     hideGuard();
     // Safety: if a fetch truly hangs on first load, never leave the page blank —
@@ -9270,7 +9392,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         e.stopPropagation();
         scrollPositions[scrollKey()] = window.scrollY; // remember where we were
         historyNavKey = null;
-        history.pushState(null, "", url.pathname + url.search);
+        history.pushState(visitState(), "", url.pathname + url.search);
         window.scrollTo(0, 0);
         loadPage(url, false);
       },
@@ -9299,7 +9421,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         const target = action + "?" + usp.toString();
         scrollPositions[scrollKey()] = window.scrollY; // so Back restores the listing
         historyNavKey = null;
-        history.pushState(null, "", target);
+        history.pushState(visitState(), "", target);
         window.scrollTo(0, 0);
         loadPage(new URL(target, location.origin), false);
       },
@@ -9315,7 +9437,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       else if (t.classList.contains("orr-days-input")) { e.preventDefault(); e.stopPropagation(); submitCustomWindow(t, "days"); }
     }, true);
 
-    window.addEventListener("popstate", () => {
+    window.addEventListener("popstate", (e) => {
+      landedOnEntry(e.state); // (the entry's state as you left it, whatever Reddit's router does next)
       if (!active) return;
       const url = new URL(location.href);
       if (isRebuiltRoute(url)) {
@@ -9530,7 +9653,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     // Tracking off → keep no recent-sub list at all (one collected earlier would
     // otherwise linger in storage and in settings exports).
     if (!trackRecentSubsOn && (dataCache.recentSubs || []).length) forgetRecords("recentSubs");
-    settleReadRecords(); // (kept read records with "Keep read thread data" off: into the session's memory)
+    settleReadRecords(); // (kept read records with "Keep read threads and subreddit visits" off: into the session's memory)
     const _ui = dataCache.ui || {};
     videoSpeed = typeof _ui.videoSpeed === "number" ? _ui.videoSpeed : 1;
     videoVolume = typeof _ui.videoVolume === "number" ? _ui.videoVolume : null;

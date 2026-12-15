@@ -72,7 +72,7 @@
   async function getData() {
     const s = await areaGet(syncArea(), { filters: null, favoriteSubs: null });
     const l = await areaGet(api.storage.local, {
-      filters: null, favoriteSubs: null, userTags: null, threadVisits: null, visitedPosts: null, collapsedComments: null,
+      filters: null, favoriteSubs: null, userTags: null, threadVisits: null, visitedPosts: null, subVisits: null, collapsedComments: null,
       commentSorts: null, recentSubs: null, subPrefs: null, keyBindings: null, ui: null, userVotes: null,
     });
     return {
@@ -81,6 +81,7 @@
       userTags: l.userTags || {},
       threadVisits: l.threadVisits || {},
       visitedPosts: l.visitedPosts || {},
+      subVisits: l.subVisits || {},     // sub(lowercase) -> when its listing was last shown (unix s)
       collapsedComments: l.collapsedComments || {},
       commentSorts: l.commentSorts || {},
       recentSubs: l.recentSubs || [],
