@@ -2281,12 +2281,15 @@
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) loadMoreInfinite();
       },
-      { rootMargin: "800px" }
+      { rootMargin: INF_AHEAD + "px" }
     );
     obs.observe(sentinel);
     infState.observer = obs;
     scheduleFill(infState); // in case the first page didn't fill the viewport
   }
+
+  // "loading more…", with a custom window's progress through its range (fetchPage's note)
+  function infLoadingText(st) { return "loading more…" + (st.note ? " (" + st.note + ")" : ""); }
 
   function loadMoreInfinite() {
     const st = infState;
@@ -2297,7 +2300,7 @@
   async function attemptInfinite(st) {
     if (infState !== st || !st.after) return;
     st.loading = true;
-    setInfMsg(st, "loading more…", false);
+    setInfMsg(st, infLoadingText(st), false);
     let res = null, status = null, retryAfter = 0;
     try {
       res = await st.fetchPage(st.after, st.count);
@@ -2309,11 +2312,14 @@
     if (res) {
       const table = document.getElementById("siteTable");
       if (table && res.itemsHtml) {
+        const none = table.querySelector(":scope > #noresults"); // (the first page had nothing to show; a later one has)
+        if (none) none.remove();
         table.insertAdjacentHTML("beforeend", res.itemsHtml);
         enhanceNewItems(table);
       }
       st.count += res.addedCount || 0;
       st.after = res.after || null;
+      st.note = res.note || "";
       rememberInfPage(res.itemsHtml, st.after, st.count);
       st.attempt = 0;
       st.loading = false;
@@ -2322,7 +2328,7 @@
         showListEnd();
         return;
       }
-      setInfMsg(st, "loading more…", false);
+      setInfMsg(st, infLoadingText(st), false);
       scheduleFill(st); // keep filling if the sentinel is still on screen
       return;
     }
@@ -2350,6 +2356,12 @@
     }
   }
 
+  // How far below the screen the next page starts loading. The observer and scheduleFill
+  // must use the same distance: the observer only fires when the sentinel crosses it, so
+  // with scheduleFill stopping at 200 px and the observer at 800, a sentinel left between
+  // the two (after a page that added few posts — a custom window's, mostly cut away) never
+  // loaded again, even when scrolled to: it was "in view" for the observer all along.
+  const INF_AHEAD = 800;
   // If the sentinel is still near the viewport (short page), auto-load the next
   // page after a small gap so the feed fills — but never in a tight burst.
   function scheduleFill(st) {
@@ -2358,7 +2370,7 @@
       if (infState !== st || st.loading || st.retryTimer || !st.after) return;
       let r;
       try { r = st.sentinel.getBoundingClientRect(); } catch (e) { return; }
-      if (r.top < (window.innerHeight || 800) + 200) attemptInfinite(st);
+      if (r.top < (window.innerHeight || 800) + INF_AHEAD) attemptInfinite(st);
     }, MIN_GAP);
   }
 
@@ -7678,22 +7690,36 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     let kids0 = (l0.children || []).filter((c) => c.kind === "t3");
     if (sinceUtc) kids0 = kids0.filter((c) => (c.data.created_utc || 0) >= sinceUtc);
     const count0 = startCount + kids0.length; // match buildBody's displayed count so ranks stay continuous
+    // A custom window ("last N hours/days", "since last visit") is cut from Reddit's next-larger
+    // range, which top/controversial rank by score, not age: its posts are scattered through
+    // that whole range, so every page of it has to be read. The "loading more…" line says how
+    // far that's got.
+    const win = sinceUtc ? {
+      label: params.t === "lastvisit" ? "since last visit" : params.hours ? "last " + params.hours + " hours" : "last " + params.days + " days",
+      range: (TIMES.find((x) => x[0] === windowBucket(params)) || [, "the larger range"])[1],
+      pages: 1, read: (l0.children || []).filter((c) => c.kind === "t3").length, kept: kids0.length,
+    } : null;
+    const winNote = () => "read " + win.read + " posts of the " + win.range + " (" + win.pages +
+      (win.pages === 1 ? " page" : " pages") + "), " + win.kept + " from the " + win.label;
     setupInfinite(
       async (after, count) => {
         const j = await fetchListing(route, { after, count, t: params.t, days: params.days, hours: params.hours, lastVisit: params.lastVisit });
         // Skip posts already on the page: "hot" re-ranks between page fetches, so a
         // post can resurface on a later page (seen live on busy subs).
-        let kids = (((j && j.data) || {}).children || []).filter((c) => c.kind === "t3" && !document.getElementById("thing_" + c.data.name));
+        const got = (((j && j.data) || {}).children || []).filter((c) => c.kind === "t3");
+        let kids = got.filter((c) => !document.getElementById("thing_" + c.data.name));
         if (sinceUtc) kids = kids.filter((c) => (c.data.created_utc || 0) >= sinceUtc);
         const html = kids
           .map((c, i) => buildItem(c.data, { rank: count + 1 + i, odd: (count + i) % 2 === 0, showSub, expandoButton: true }))
           .join("");
-        return { itemsHtml: html, after: ((j && j.data) || {}).after, addedCount: kids.length };
+        if (win) { win.pages++; win.read += got.length; win.kept += kids.length; }
+        return { itemsHtml: html, after: ((j && j.data) || {}).after, addedCount: kids.length, note: win ? winNote() : "" };
       },
       l0.after,
       count0,
       "no more posts"
     );
+    if (win && infState) { infState.note = winNote(); setInfMsg(infState, infLoadingText(infState), false); }
   }
 
   const aboutCache = new Map(); // sub (lowercase) -> { v, t }
