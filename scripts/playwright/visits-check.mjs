@@ -5,6 +5,9 @@
 //     r/technology/ from the front page in-page lands on /new/ (it used to only on a full load);
 //   - its "hot" tab then stays hot (no bounce back to the default); Back gives /new/ again,
 //     and Forward hot.
+//   - a combined listing's rule written the other way round ("technology+hardware: sort=top,
+//     t=week"; Reddit sends that listing to r/hardware+technology) applies there, on a fresh
+//     load and on a link followed in-page, and the name's card says it's the default.
 //  Since last visit:
 //   - r/technology top's time menu has "since last visit (… ago)"; it lists posts (t=lastvisit),
 //     shown as the chosen time; r/popular's has none;
@@ -134,7 +137,7 @@ await page.goto(R + "/", { waitUntil: "domcontentloaded", timeout: 45000 }).catc
 await waitListing();
 
 // ---- default sort on arrival ----
-await options(ctx, `() => { const t = document.getElementById("sub-prefs"); t.value = "technology: sort=new"; t.dispatchEvent(new Event("change", { bubbles: true })); return "ok"; }`);
+await options(ctx, `() => { const t = document.getElementById("sub-prefs"); t.value = "technology: sort=new\\ntechnology+hardware: sort=top, t=week"; t.dispatchEvent(new Event("change", { bubbles: true })); return "ok"; }`);
 await page.bringToFront();
 await page.goto(R + "/", { waitUntil: "domcontentloaded", timeout: 45000 }).catch(() => {});
 await waitListing();
@@ -156,6 +159,30 @@ await page.goForward();
 await waitListing();
 const fwd = here();
 ok(/^\/r\/technology\/new\/?$/.test(back) && /^\/r\/technology\/?$/.test(fwd), `Back gives /new/ again, Forward hot (${back}, ${fwd})`);
+
+// ---- a combined listing's rule, written in the other order from the one Reddit uses ----
+// (Reddit sends r/technology+hardware to r/hardware+technology; Options' own example is
+// "technology+hardware: sort=new")
+await page.goto(R + "/r/technology+hardware/", { waitUntil: "domcontentloaded", timeout: 45000 }).catch(() => {});
+await waitListing();
+at = here();
+// (Reddit sends it on to r/hardware+technology/ — most of the time: either way the rule applies)
+ok(/^\/r\/(technology\+hardware|hardware\+technology)\/top\/?\?t=week$/.test(at), `"technology+hardware: sort=top, t=week" applies when it's opened (${at})`);
+const rebuiltMulti = await page.evaluate(() => document.documentElement.classList.contains("orr-rebuilt") && !!document.querySelector("#header .pagename a"));
+if (!rebuiltMulti) console.log("  NOT TESTED: its card (Reddit refused the combined listing just then: its own page shows)");
+else {
+await page.mouse.move(5, 600);
+await page.hover("#header .pagename a").catch(() => {});
+await page.waitForFunction(() => { const c = document.getElementById("orr-hovercard"); return c && c.style.display === "block" && c.textContent.trim(); }, null, { timeout: 15000 }).catch(() => {});
+const card = await page.evaluate(() => { const c = document.getElementById("orr-hovercard"); return c && c.style.display === "block" ? c.textContent.replace(/\s+/g, " ").trim() : ""; });
+ok(/default sort: top \(past week\) ✓/.test(card), `…and its name's card says it's the default ("${card}")`);
+}
+await page.goto(R + "/", { waitUntil: "domcontentloaded", timeout: 45000 }).catch(() => {});
+await waitListing();
+await follow("/r/technology+hardware/");
+await waitListing();
+at = here();
+ok(/^\/r\/(technology\+hardware|hardware\+technology)\/top\/?\?t=week$/.test(at), `…and on a link to r/technology+hardware/ followed in-page (${at})`);
 
 // ---- since last visit ----
 await page.goto(R + "/r/technology/top/", { waitUntil: "domcontentloaded", timeout: 45000 }).catch(() => {});

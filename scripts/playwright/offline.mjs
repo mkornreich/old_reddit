@@ -125,6 +125,10 @@ check("app post (JSON, logged in): fetched from its page when opened, not Reddit
   /data-orr-lazyexp="1"/.test(appj.page) && !/not supported on old Reddit/.test(appj.page) &&
   !/data-orr-lazyexp/.test(appj.text) && /Just text\./.test(appj.text) && !/data-orr-lazyexp/.test(appj.link),
   JSON.stringify({ app: appj.app.slice(0, 200), text: appj.text.slice(0, 120) }));
+// A subreddit's name as a key (per-subreddit rules, favorites): a combined r/a+b in alphabetical
+// order, since Reddit sends r/technology+hardware to r/hardware+technology.
+const nk = await page.evaluate(() => { const R = globalThis.ORR_REBUILD; return [R.nameKey("Technology+Hardware"), R.nameKey("hardware+technology"), R.nameKey("AskReddit"), R.nameKey("b+a+c")]; });
+check("a combined listing's name: the same key either way round", nk[0] === "hardware+technology" && nk[1] === nk[0] && nk[2] === "askreddit" && nk[3] === "a+b+c", JSON.stringify(nk));
 // Spoilers / screen-reader text / sidebar headings
 const extra = await page.evaluate(() => {
   const R = globalThis.ORR_REBUILD;
