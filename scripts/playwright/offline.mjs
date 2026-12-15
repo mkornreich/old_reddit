@@ -593,6 +593,35 @@ const vid = await page.evaluate(() => {
 check("/video/<id>: the video's id, nothing else", vid.ids[0] === "t67eeia6dm7i1" && vid.ids[1] === "t67eeia6dm7i1" && vid.ids.slice(2).every((x) => x === null), JSON.stringify(vid.ids));
 check("a video post's title leads to its post (a video's file or another site's link stays)", vid.hrefs[0] === "/r/mexico/comments/1yl2zaj/la_ciudad/" &&
   vid.hrefs[1] === vid.hrefs[0] && vid.hrefs[2] === "https://v.redd.it/t67eeia6dm7i1/CMAF_720.mp4" && vid.hrefs[3] === "https://example.com/a", JSON.stringify(vid.hrefs));
+// A video post Reddit sends without its MP4 list (packaged-media-json), or without its player at all
+// (just the poster picture): it still plays, from v.redd.it's manifest, with its poster
+// (2026-12-15, r/mexico: the post showed no video). A link post with a picture stays a link.
+const nomp4 = await page.evaluate(() => {
+  const R = globalThis.ORR_REBUILD;
+  const P = "https://external-preview.redd.it/p.jpeg?width=640&amp;crop=smart&amp;s=1";
+  const post = (href, type, media) => '<shreddit-post id="t3_1yl2zaj" post-type="' + type + '" permalink="/r/mexico/comments/1yl2zaj/la_ciudad/" content-href="' + href +
+    '" domain="' + (/v\.redd\.it/.test(href) ? "v.redd.it" : "example.com") + '" subreddit-name="mexico" author="a" post-title="t" created-timestamp="2026-12-15T00:38:51.497000+0000" score="1" comment-count="1">' +
+    '<div slot="post-media-container">' + media + "</div></shreddit-post>";
+  const player = '<shreddit-async-loader bundlename="shreddit_player_loader"><shreddit-player src="https://v.redd.it/t67eeia6dm7i1/HLSPlaylist.m3u8?f=sd&amp;v=1" poster="' + P + '">' +
+    '<source src="https://v.redd.it/t67eeia6dm7i1/HLSPlaylist.m3u8?f=sd&amp;v=1" type="application/vnd.apple.mpegURL"><img alt="media poster" src="' + P + '" slot="poster"></shreddit-player></shreddit-async-loader>';
+  const picture = '<img data-post-media-primary src="' + P + '" srcset="https://external-preview.redd.it/p.jpeg?width=108&amp;s=1 108w, ' + P + ' 640w">';
+  const one = (html) => {
+    const p = R.postFromShreddit(R.parseHtmlDoc("<html><body>" + html + "</body></html>").querySelector("shreddit-post"));
+    const ex = R.postExpando(p);
+    return { video: !!p.is_video, url: p.media && p.media.reddit_video && p.media.reddit_video.fallback_url, type: ex && ex.type,
+      dash: ex && (/data-dash-url="([^"]*)"/.exec(ex.html) || [])[1], poster: ex && /poster="https:\/\/external-preview\.redd\.it\/p\.jpeg\?width=640/.test(ex.html), thumb: p.thumbnail };
+  };
+  return { player: one(post("https://v.redd.it/t67eeia6dm7i1", "video", player)), picture: one(post("https://v.redd.it/t67eeia6dm7i1", "video", picture)),
+    link: one(post("https://example.com/a", "link", picture)),
+    itself: one(post("https://www.reddit.com/r/mexico/comments/1yl2zaj/la_ciudad/", "video", player).replace('domain="example.com"', 'domain="v.redd.it"')) };
+});
+const fromManifest = (x) => x.video && x.url === "https://v.redd.it/t67eeia6dm7i1/CMAF_480.mp4?source=fallback" && x.type === "video" &&
+  x.dash === "https://v.redd.it/t67eeia6dm7i1/DASHPlaylist.mpd" && x.poster;
+check("a video post without its MP4 list plays from v.redd.it's manifest, with its poster", fromManifest(nomp4.player), JSON.stringify(nomp4.player));
+check("a video post without its player (just its picture) plays from v.redd.it's manifest, with its poster and thumbnail",
+  fromManifest(nomp4.picture) && /width=108/.test(nomp4.picture.thumb || ""), JSON.stringify(nomp4.picture));
+check("a link post with a picture stays a link (no video)", !nomp4.link.video && !nomp4.link.url && /width=108/.test(nomp4.link.thumb || ""), JSON.stringify(nomp4.link));
+check("a video post whose link is its own page still shows its video (not just its text)", fromManifest(nomp4.itself), JSON.stringify(nomp4.itself));
 // Reddit's browser-check answer out of the address — the page's own query and hash stay
 const jsc = await page.evaluate(() => {
   const w = (u) => globalThis.ORR.withoutChallenge(new URL(u));
