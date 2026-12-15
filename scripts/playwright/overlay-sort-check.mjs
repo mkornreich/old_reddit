@@ -1,7 +1,10 @@
 // PR #36 (dirkaw, 2026-12-02): media overlays only on hover, and "make … the default sort" on a
 // subreddit's hover card. Firefox (temporary add-on) or Chromium (CHROMIUM=1), logged out.
 //  Overlays:
-//   - a video post: its download button (⤓) and its controls are hidden until the pointer is
+//   - a video post: its download button (⤓) is hidden until the pointer is over it (since
+//     PR #39 the video has the add-on's own control bar, checked by video-bar-check.mjs; for a
+//     video with the browser's controls, the rest of this item and the next apply);
+//   - a video with the browser's controls: its download button (⤓) and its controls are hidden until the pointer is
 //     over it, shown while it is, hidden again after; a touch tap shows the controls;
 //   - the keyboard still reaches the video (Shift+Tab from its download button): its controls
 //     show while it has focus, the mouse passing over and away doesn't hide them then, and
@@ -94,6 +97,14 @@ else {
   await away(); await page.waitForTimeout(500);
   const o2 = await overlays(V);
   console.log("video post", vpost.slice(0, 60), JSON.stringify({ away: o0, over: o1, after: o2 }));
+  // (since PR #39 a post's video has the add-on's own control bar instead of the browser's
+  // controls — video-bar-check.mjs checks the bar; here, just the download button)
+  const hasBar = await page.evaluate((V) => !!document.querySelector(V).closest(".orr-vhas"), V);
+  if (hasBar) {
+    ok(o0 && o0.controls === false && o0.dl === "0", `video post (the player's own bar): no browser controls; download button hidden until hovered (${JSON.stringify(o0)})`);
+    ok(o1 && o1.controls === false && o1.dl === "1", `video post: the download button shows while the pointer is over it (${JSON.stringify(o1)})`);
+    ok(o2 && o2.dl === "0", `video post: hidden again once it leaves (${JSON.stringify(o2)})`);
+  } else {
   ok(o0 && o0.controls === false && o0.dl === "0", `video post: controls and download button hidden until hovered (${JSON.stringify(o0)})`);
   ok(o1 && o1.controls === true && o1.dl === "1", `video post: both shown while the pointer is over it (${JSON.stringify(o1)})`);
   ok(o2 && o2.controls === false && o2.dl === "0", `video post: hidden again once it leaves (${JSON.stringify(o2)})`);
@@ -127,6 +138,7 @@ else {
     return v.controls;
   }, V);
   ok(tap === true, `video post: a touch tap shows the controls (${tap})`);
+  }
 }
 
 // ---- overlays: a picture post
