@@ -577,6 +577,22 @@ const media = await page.evaluate(() => {
 check("/media?url=: Reddit's picture hosts (https) only", media[0] === "https://i.redd.it/i6uvpzmjvk2i1.jpeg" &&
   media[1] === "https://preview.redd.it/a.jpeg?width=640&crop=smart&auto=webp&s=3ed0" && media[2] === "https://external-preview.redd.it/b.png" &&
   media.slice(3).every((x) => x === null), JSON.stringify(media));
+// www.reddit.com/video/<id> (where v.redd.it/<id> sends a page load now): the video's id; and a
+// video post's title leads to the post itself, not to v.redd.it (2026-12-15, an r/mexico video)
+const vid = await page.evaluate(() => {
+  const v = (u) => globalThis.ORR.videoPageId(new URL(u));
+  const R = globalThis.ORR_REBUILD;
+  const base = { name: "t3_1yl2zaj", id: "1yl2zaj", permalink: "/r/mexico/comments/1yl2zaj/la_ciudad/", title: "t", author: "a", subreddit: "mexico", domain: "v.redd.it", score: 1, num_comments: 1, created_utc: 1 };
+  const href = (url) => { const m = /<a class="title may-blank" href="([^"]*)"/.exec(R.buildItem(Object.assign({}, base, { url }), { expandoButton: true })); return m && m[1]; };
+  return {
+    ids: [v("https://www.reddit.com/video/t67eeia6dm7i1"), v("https://www.reddit.com/video/t67eeia6dm7i1/?solution=1&js_challenge=1&jsc_token=2"),
+      v("https://www.reddit.com/video/"), v("https://www.reddit.com/video/a.b"), v("https://www.reddit.com/video/t67eeia6dm7i1/x"), v("https://www.reddit.com/r/x/video/t67eeia6dm7i1")],
+    hrefs: [href("https://v.redd.it/t67eeia6dm7i1"), href("https://v.redd.it/t67eeia6dm7i1/"), href("https://v.redd.it/t67eeia6dm7i1/CMAF_720.mp4"), href("https://example.com/a")],
+  };
+});
+check("/video/<id>: the video's id, nothing else", vid.ids[0] === "t67eeia6dm7i1" && vid.ids[1] === "t67eeia6dm7i1" && vid.ids.slice(2).every((x) => x === null), JSON.stringify(vid.ids));
+check("a video post's title leads to its post (a video's file or another site's link stays)", vid.hrefs[0] === "/r/mexico/comments/1yl2zaj/la_ciudad/" &&
+  vid.hrefs[1] === vid.hrefs[0] && vid.hrefs[2] === "https://v.redd.it/t67eeia6dm7i1/CMAF_720.mp4" && vid.hrefs[3] === "https://example.com/a", JSON.stringify(vid.hrefs));
 // Reddit's browser-check answer out of the address — the page's own query and hash stay
 const jsc = await page.evaluate(() => {
   const w = (u) => globalThis.ORR.withoutChallenge(new URL(u));
