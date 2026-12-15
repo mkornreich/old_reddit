@@ -481,10 +481,15 @@
     return h;
   }
 
+  // a Reddit video's own address (v.redd.it/<id>), not one of its files
+  function isVideoPageUrl(u) { return /^https?:\/\/v\.redd\.it\/[A-Za-z0-9]+\/?(?:[?#]|$)/i.test(String(u || "")); }
+
   function buildItem(d, opts) {
     opts = opts || {};
     const permalink = d.permalink || "/comments/" + (d.id || "");
-    const linkHref = d.is_self ? permalink : d.url || permalink;
+    // (a Reddit video's own address, v.redd.it/<id>, used to lead to its post — that's where
+    // old reddit's title went — and now leads to a page Reddit refuses logged out: openVideoPost)
+    const linkHref = d.is_self || isVideoPageUrl(d.url) ? permalink : d.url || permalink;
     const scoreHidden = d.score_hidden || d.hide_score;
     const score = scoreHidden ? "&bull;" : esc(scoreText(d.score));
     const comments = d.num_comments === 1 ? "1 comment" : `${esc(d.num_comments || 0)} comments`;
@@ -10120,6 +10125,35 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     window.addEventListener("load", keepMediaUrl, { once: true });
   }
 
+  // ---- a Reddit video opened as a page ----
+  // v.redd.it/<id> used to send the browser on to the video's post, which is where old
+  // reddit's video titles led. Now it sends it to www.reddit.com/video/<id>, and Reddit
+  // refuses that page logged out: "You've been blocked by network security" (2026-12-15, an
+  // r/mexico video). Reddit's own /media page for the video still names its post (its
+  // "View post" bar), so the add-on looks the post up there and opens it, rebuilt, video
+  // and all. When no post turns up, Reddit's page stays.
+  async function videoPostPath(id) {
+    const res = await redditFetch(location.origin + "/media?url=" + encodeURIComponent("https://v.redd.it/" + id),
+      { credentials: "include", headers: { Accept: HTML_ACCEPT } });
+    if (!res.ok) {
+      const err = new Error("HTTP " + res.status);
+      err.status = res.status;
+      throw err;
+    }
+    const doc = parseHtmlDoc(await res.text());
+    const el = doc.querySelector("post-bottom-bar[permalink], shreddit-post[permalink]");
+    if (!el) return null;
+    let u;
+    try { u = new URL(el.getAttribute("permalink"), location.origin); } catch (e) { return null; }
+    return u.origin === location.origin && ORR.isCommentsRoute(u) ? u.pathname : null;
+  }
+  async function openVideoPost(id) {
+    let path = null, err = null;
+    try { path = await videoPostPath(id); } catch (e) { err = e; }
+    if (path) location.replace(path);
+    else fallBack(err ? "couldn't look up the video's post" : "found no post for the video " + id, err);
+  }
+
   // Reddit's browser check leaves its answer in the address (?solution=…&js_challenge=1&
   // jsc_token=…&jsc_orig_r=; Reddit's own page keeps it too), so copying the address of a
   // page that had been checked copied that along. Reddit's server has read it by now: on a
@@ -10140,13 +10174,14 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (location.hash === "#orr-native") return;
     // (read now, at document_start: Reddit's page moves its address to the post as it loads)
     const mediaSrc = ORR.mediaImageUrl(new URL(location.href));
+    const videoId = ORR.videoPageId(new URL(location.href)); // (a Reddit video opened as a page)
     // Hide the page SYNCHRONOUSLY at document_start (before the async prefs read),
     // on a route we're going to rebuild — otherwise new Reddit flashes through
     // during the storage reads. Every early-return below must unhide.
     let preSupported = false;
     try {
       const preUrl = new URL(location.href);
-      preSupported = !!mediaSrc || isRebuiltRoute(preUrl);
+      preSupported = !!mediaSrc || !!videoId || isRebuiltRoute(preUrl);
       if (preSupported) hideGuard();
     } catch (e) { /* ignore */ }
     let prefs;
@@ -10159,6 +10194,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (!prefs.enabled) { unhideGuard(); return; } // extension off → leave new Reddit alone
     // (its address without the extras Reddit's browser check adds to it)
     if (mediaSrc) { showMediaPage(mediaSrc, location.origin + "/media?url=" + encodeURIComponent(mediaSrc)); return; }
+    if (videoId) { openVideoPost(videoId); return; }
     infiniteOn = prefs.infiniteScroll !== false;
     infiniteCommentsOn = prefs.infiniteComments !== false;
     nightModeOn = prefs.nightMode !== false;

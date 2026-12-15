@@ -232,6 +232,15 @@
     return u.protocol === "https:" && MEDIA_HOSTS.includes(u.hostname) && !u.username && !u.password ? u.href : null;
   }
 
+  // www.reddit.com/video/<id>: where v.redd.it/<id> sends a browser that opens a Reddit video
+  // as a page (a video post's link, a link to one in a comment or elsewhere). It used to send
+  // it to the video's post; since late 2026 it's this page, which Reddit refuses logged out
+  // ("blocked by network security"). The video's id.
+  function videoPageId(loc) {
+    const m = loc && /^\/video\/([A-Za-z0-9]{5,30})\/?$/.exec(loc.pathname || "");
+    return m ? m[1] : null;
+  }
+
   // Reddit's quick browser check (a first visit, and now and then after) sends the browser
   // on to the page again with its answer in the address — ?solution=…&js_challenge=1&
   // jsc_token=…&jsc_orig_r= — and Reddit's page leaves it there, so a copied link carried
@@ -249,6 +258,6 @@
   globalThis.ORR = {
     api, DEFAULTS, SORTS_SUB, SORTS_FRONT, USER_SECTIONS,
     getPrefs, setPrefs, getData, isListingRoute, isCommentsRoute, isUserRoute, isSearchRoute, isAnswersRoute, isWikiRoute,
-    isMessageRoute, mediaImageUrl, withoutChallenge,
+    isMessageRoute, mediaImageUrl, videoPageId, withoutChallenge,
   };
 })();
