@@ -6,6 +6,9 @@
 //  - no comment on the page shows the same picture twice (the same Reddit media id: an
 //    i.redd.it GIF, its preview.redd.it MP4 and its resized previews all count as one).
 // A page that isn't rebuilt (Reddit's CAPTCHA or block page) is reported as not tested.
+// Also (2026-12-15, a comment that is a link to a GIF, shown twice — the picture's own download
+// link was taken for another picture link):
+//   node comment-pictures-check.mjs <ext> <out> t1_19u67g5y2axdw https://www.reddit.com/r/AskReddit/comments/1ylcbkq/comment/19u67g5y2axdw/
 //   node comment-pictures-check.mjs <ext-dir> <out-dir> [<comment fullname> <url> …]
 //   (CHROMIUM=1: Chromium build; UA=…: another user agent, e.g. Firefox for Android)
 //   Exits non-zero on failure.

@@ -125,6 +125,21 @@ check("app post (JSON, logged in): fetched from its page when opened, not Reddit
   /data-orr-lazyexp="1"/.test(appj.page) && !/not supported on old Reddit/.test(appj.page) &&
   !/data-orr-lazyexp/.test(appj.text) && /Just text\./.test(appj.text) && !/data-orr-lazyexp/.test(appj.link),
   JSON.stringify({ app: appj.app.slice(0, 200), text: appj.text.slice(0, 120) }));
+// A comment that links to a picture shows it once, however often the page scans for picture links
+// (2026-12-15, r/AskReddit: the picture's own download button ⤓ links to the same picture, and the
+// scan, run again as comments load, showed it a second time inside the first).
+const dup = await page.evaluate(() => {
+  const R = globalThis.ORR_REBUILD;
+  const box = document.createElement("div");
+  box.className = "usertext-body";
+  box.innerHTML = '<div class="md"><p><a href="https://external-preview.redd.it/Abc.gif?format=png8&amp;s=1">I\'m not Xena...</a></p></div>';
+  document.body.appendChild(box);
+  R.inlineImages(box); R.addDownloadButtons(box); R.inlineImages(box); R.addDownloadButtons(box); R.inlineImages(box);
+  const n = box.querySelectorAll("img").length, dl = box.querySelectorAll("a.orr-dl").length;
+  box.remove();
+  return { n, dl };
+});
+check("a comment linking to a picture shows it once, with one download button, after repeated scans", dup.n === 1 && dup.dl === 1, JSON.stringify(dup));
 // A subreddit's name as a key (per-subreddit rules, favorites): a combined r/a+b in alphabetical
 // order, since Reddit sends r/technology+hardware to r/hardware+technology.
 const nk = await page.evaluate(() => { const R = globalThis.ORR_REBUILD; return [R.nameKey("Technology+Hardware"), R.nameKey("hardware+technology"), R.nameKey("AskReddit"), R.nameKey("b+a+c")]; });
