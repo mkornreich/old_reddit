@@ -6722,6 +6722,12 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     return best;
   }
 
+  // A v.redd.it video (https://v.redd.it/<id>) as a post's media: picture and sound come from
+  // its DASH manifest (dash.js, or the add-on's own player: postExpando, wireRedditVideo).
+  function vRedditMedia(base) {
+    return { reddit_video: { fallback_url: base + "/CMAF_480.mp4?source=fallback", has_audio: true } };
+  }
+
   // One <shreddit-post> → the `data` object of a t3 in Reddit's JSON.
   function postFromShreddit(el) {
     const g = (n) => el.getAttribute(n) || "";
@@ -6733,9 +6739,10 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const sub = g("subreddit-name") || g("subreddit-prefixed-name").replace(/^r\//, "");
     // A self post: "text", or "multi_media" (text with inline images), or any post
     // that's a self.<sub> domain / links to itself — new Reddit has more types than
-    // old reddit's link-vs-self split.
+    // old reddit's link-vs-self split. (A video post linking to itself is still a video: its
+    // text would have hidden the video.)
     const isSelf = type === "text" || type === "multi_media" || /^self\./i.test(g("domain")) ||
-      (!!href && absUrl(href).replace(/\/+$/, "") === absUrl(permalink).replace(/\/+$/, ""));
+      (!!href && type !== "video" && absUrl(href).replace(/\/+$/, "") === absUrl(permalink).replace(/\/+$/, ""));
     const d = {
       name: fullname, id: fullname.slice(3), permalink,
       title: g("post-title"), author: g("author"), subreddit: sub,
@@ -6794,7 +6801,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         d.media = { reddit_video: { fallback_url: gifMp4, is_gif: true, has_audio: false } };
       } else if (vm) {
         d.is_video = true;
-        d.media = { reddit_video: { fallback_url: vm[0] + "/CMAF_480.mp4?source=fallback", has_audio: true } };
+        d.media = vRedditMedia(vm[0]);
       }
       if (poster) { d.preview = { images: [{ source: { url: poster } }] }; d.thumbnail = poster; }
     } else if (gallery) {
@@ -6829,6 +6836,18 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     } else {
       const th = el.querySelector("[slot='thumbnail'] img");
       if (th) { d.thumbnail = smallestSrc(th); d.orr_zoom = srcNear(th, 640); }
+    }
+    // A video post that came without its player: Reddit sometimes sends just the poster
+    // picture (2026-12-15, r/mexico), and the post showed no video at all. Its link is still
+    // v.redd.it/<id>: play it from the video's manifest, like a player without its MP4 list.
+    const vr = !d.media && !d.is_gallery && !isSelf && /^https:\/\/v\.redd\.it\/[A-Za-z0-9]+(?=\/?(?:[?#]|$))/.exec(href);
+    if (vr) {
+      d.is_video = true;
+      d.media = vRedditMedia(vr[0]);
+      const pic = primary || media.querySelector("img[src^='https://external-preview.redd.it/'], img[src^='https://preview.redd.it/']");
+      const poster = (pic && srcNear(pic, 640)) || d.orr_zoom || "";
+      if (poster) d.preview = { images: [{ source: { url: poster } }] };
+      if (!d.thumbnail && pic) d.thumbnail = smallestSrc(pic);
     }
 
     // An interactive Devvit app post (games, polls, maps, live threads…): Reddit's own app,
