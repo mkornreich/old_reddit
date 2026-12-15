@@ -1686,7 +1686,7 @@
   }
 
   globalThis.ORR_REBUILD = {
-    nameKey, esc, formatAge, exactTime, thumbnailHtml, isImageUrl, postExpando, buildItem, tabmenuHtml, navButtonsHtml, timeMenuHtml, buildBody,
+    inlineImages, addDownloadButtons, nameKey, esc, formatAge, exactTime, thumbnailHtml, isImageUrl, postExpando, buildItem, tabmenuHtml, navButtonsHtml, timeMenuHtml, buildBody,
     bucketForDays, bucketForHours, daysSince, hoursSince, shareLinkFor, buildSharePanel, postType, foldReadSubtrees,
     formatNumber, scoreText, thumbZoomSrc, oldSubFromHtml, buildOldSidebar, buildSidebar, commentSortMenuHtml, childrenOf, buildMore, buildComment, buildCommentTree, buildCommentsBody,
     userTabmenuHtml, buildUserComment, buildUserPage, buildUserSidebar,
@@ -4652,6 +4652,10 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       if (a.dataset.orrImg) continue;
       // a link already wrapping its media (an inline image/GIF in a new-Reddit body) — don't show it twice
       if (a.querySelector("img, video")) continue;
+      // nor one of ours: a picture's download button (⤓, addDownloadButtons) links to the same
+      // picture, and this pass runs again as comments load — it showed the picture a second
+      // time, inside the first (2026-12-15, an r/AskReddit comment linking to a GIF)
+      if (a.classList.contains("orr-dl") || a.closest(".orr-inline-img")) continue;
       const href = a.getAttribute("href") || "";
       if (!isImageUrl(href)) continue;
       a.dataset.orrImg = "1";
@@ -5854,6 +5858,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       // as well: a preview inside the preview, one level deeper per load (issue #35,
       // r/spacex's Starship thread).
       if (a.closest(".orr-inline-media")) continue;
+      if (a.classList.contains("orr-dl") || a.closest(".orr-inline-img")) continue; // (a picture's/video's own download button: see inlineImages)
       if (a.querySelector("img, video")) continue; // already shows its media inline
       const href = a.getAttribute("href") || "";
       const ext = externalMediaExpando(href);
