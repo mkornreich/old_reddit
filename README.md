@@ -38,6 +38,10 @@ What it does:
 - **Uncluttered pictures and videos** — a picture's download button and a video's
   controls show only while the pointer is over it (or the video has keyboard focus; a tap
   on a touch screen).
+- **Videos without H.264** — in a browser that can't play H.264 (Firefox on Linux
+  without the system's FFmpeg libraries, Windows "N" editions, some Chromium builds),
+  the add-on plays Reddit's videos and GIFs itself, with sound, using FFmpeg compiled to
+  WebAssembly.
 - **Hover previews** — hover an image post's link to see its picture; in search
   results, hover a result's picture or title to read the post (its text, picture
   and where a link post points) without opening it.
@@ -338,6 +342,10 @@ A single content script ([common.js](common.js) + [rebuild.js](rebuild.js)) runs
 | `vendor/oldreddit.css` | Old Reddit's real archived 2019 stylesheet (source) |
 | `vendor/oldreddit.bundled.css` | The above with asset URLs rewritten — the file injected at runtime |
 | `vendor/dash.mediaplayer.min.js` | [dash.js](https://github.com/Dash-Industry-Forum/dash.js) (BSD-3-Clause) — MSE playback for v.redd.it videos with audio |
+| `softvideo.mjs` | The add-on's own video player, for a browser that can't play H.264: reads the MP4, decodes it with `vendor/libav`, draws it into the page's `<video>`, plays the sound with Web Audio |
+| `softvideo-frame.html` / `softvideo-frame.js` | The same decoder in a hidden page of the add-on's, where the page won't let the add-on's scripts compile WebAssembly (Chromium applies Reddit's Content-Security-Policy to them) |
+| `vendor/libav/` | [libav.js](https://github.com/Yahweasel/libav.js) 6.11.9.0.2 (FFmpeg 9.0.2 in WebAssembly, LGPL 2.1+), built with only the MP4 demuxer and the H.264 and AAC decoders — see its README for the config and hashes |
+| `scripts/build-libav.sh` | Rebuilds `vendor/libav` from libav.js's source in the `emscripten/emsdk:6.0.5` container |
 | `scripts/build-css.mjs` | Rebuilds `oldreddit.bundled.css` from the source |
 | `common.js` | Shared prefs + listing-route parser (content scripts + settings UI) |
 | `settings.js` | Wires the toggles to storage |
@@ -345,9 +353,10 @@ A single content script ([common.js](common.js) + [rebuild.js](rebuild.js)) runs
 | `icons/icon.svg` | Source vector icon |
 | `icons/icon-{16,32,48,128}.png` | Extension icons (PNG — required by Chrome) |
 
-No build step. The only third-party runtime dependency is
+No build step. The third-party runtime dependencies are
 [dash.js](https://github.com/Dash-Industry-Forum/dash.js), vendored at
-`vendor/dash.mediaplayer.min.js`.
+`vendor/dash.mediaplayer.min.js`, and [libav.js](https://github.com/Yahweasel/libav.js),
+built by `scripts/build-libav.sh` into `vendor/libav/`.
 
 ---
 
@@ -356,4 +365,8 @@ No build step. The only third-party runtime dependency is
 MIT — see [LICENSE](LICENSE).
 
 This project also bundles [dash.js](https://github.com/Dash-Industry-Forum/dash.js)
-(BSD-3-Clause) — see [dash.js's LICENSE](https://github.com/Dash-Industry-Forum/dash.js/blob/master/LICENSE.md).
+(BSD-3-Clause) — see [dash.js's LICENSE](https://github.com/Dash-Industry-Forum/dash.js/blob/master/LICENSE.md) —
+and [libav.js](https://github.com/Yahweasel/libav.js) with [FFmpeg](https://ffmpeg.org/)
+(LGPL 2.1 or later: the license text is at the top of
+`vendor/libav/libav-6.11.9.0.2-h264-aac-play.wasm.mjs`, and the source and build steps are in
+[vendor/libav/README.md](vendor/libav/README.md)).

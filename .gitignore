@@ -7,6 +7,8 @@ web-ext-artifacts/
 # secrets & local signing state — NEVER commit
 creds.sh
 *.sh
+# (except the build script for vendor/libav, which has no secrets)
+!scripts/build-libav.sh
 .amo-env
 .env
 .amo-upload-uuid

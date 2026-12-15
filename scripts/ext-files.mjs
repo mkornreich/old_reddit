@@ -5,6 +5,8 @@ export const EXT_FILES = [
   "manifest.json", "common.js", "rebuild.js", "no-google-prompt.js", "redirect.js", "settings.js", "settings.css",
   "popup.html", "options.html", "background.js", "permission-prompt.html", "permission-prompt.js",
   "vendor/oldreddit.bundled.css", "vendor/dash.mediaplayer.min.js",
+  "softvideo.mjs", "softvideo-frame.html", "softvideo-frame.js", "vendor/libav/libav-6.11.9.0.2-h264-aac-play.mjs", "vendor/libav/libav-6.11.9.0.2-h264-aac-play.wasm.mjs",
+  "vendor/libav/libav-6.11.9.0.2-h264-aac-play.wasm.wasm", "vendor/libav/README.md",
   "icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png", "icons/icon-128.png", "icons/icon.svg",
 ];
 

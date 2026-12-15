@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Classic Layout for Reddit",
-  "version": "3.17.42",
+  "version": "3.17.43",
   "description": "Rebuilds Reddit into old Reddit's classic UI from its API: infinite scroll, keyboard nav, collapse, night mode, filters.",
   "browser_specific_settings": {
     "gecko": {
@@ -76,7 +76,7 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["vendor/oldreddit.bundled.css", "vendor/dash.mediaplayer.min.js"],
+      "resources": ["vendor/oldreddit.bundled.css", "vendor/dash.mediaplayer.min.js", "softvideo.mjs", "softvideo-frame.html", "vendor/libav/libav-6.11.9.0.2-h264-aac-play.mjs", "vendor/libav/libav-6.11.9.0.2-h264-aac-play.wasm.mjs", "vendor/libav/libav-6.11.9.0.2-h264-aac-play.wasm.wasm"],
       "matches": ["*://*.reddit.com/*"]
     }
   ],
@@ -93,5 +93,8 @@
   "options_ui": {
     "page": "options.html",
     "open_in_tab": false
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
   }
 }

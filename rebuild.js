@@ -314,10 +314,11 @@
       // instead of a black box before play (the <video> is preload="none").
       const pu = posterOf(d) || posterOf(xp);
       const poster = pu ? ` poster="${esc(pu)}"` : "";
+      const softSrc = rv.orr_soft_url ? ` data-orr-soft-src="${esc(rv.orr_soft_url)}"` : ""; // (see useSoftVideo)
       return {
         type: dashUrl || rv.orr_muxed ? "video" : "video-muted",
         // (a Reddit "gif" is a silent MP4 — loop it like the GIF it stands for)
-        html: `<div class="expando-container"><video class="reddit-video" controls preload="none"${rv.is_gif ? " loop muted playsinline data-orr-gif" : ""}${poster}${audioAttr} width="${esc(rv.width || 640)}" height="${esc(rv.height || 360)}"><source src="${esc(rv.fallback_url)}" type="video/mp4"></video></div>`,
+        html: `<div class="expando-container"><video class="reddit-video" controls preload="none"${rv.is_gif ? " loop muted playsinline data-orr-gif" : ""}${poster}${audioAttr}${softSrc} width="${esc(rv.width || 640)}" height="${esc(rv.height || 360)}"><source src="${esc(rv.fallback_url)}" type="video/mp4"></video></div>`,
       };
     }
     const gal = (d.is_gallery && d.gallery_data && d.media_metadata) ? d
@@ -2679,6 +2680,7 @@ html.orr-lb-open { overflow:hidden; }
 .orr-gimg { max-width:100%; max-height:80vh; width:auto; height:auto; object-fit:contain; }
 .orr-video-wrap video, .expando video, video.orr-directvideo { max-width:100%; max-height:80vh; height:auto; }
 /* "Watch on Reddit" fallback for v.redd.it videos Reddit won't serve us */
+.orr-video-note { font-size:x-small; color:#888; margin:4px 0; line-height:1.4; }
 .orr-video-fallback { position:relative; display:inline-block; max-width:100%; min-width:320px; min-height:180px; background:#000; line-height:0; border-radius:3px; overflow:hidden; }
 .orr-video-fallback .orr-video-poster { max-width:100%; max-height:80vh; display:block; opacity:.55; }
 .orr-video-fallback .orr-watch-reddit { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
@@ -4743,6 +4745,83 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     return dashModulePromise;
   }
 
+  // ---- the add-on's own video player, for a browser that can't play H.264 (softvideo.mjs) ----
+  // Reddit's videos, and most of what it links to, are H.264 + AAC in MP4. A browser without
+  // an H.264 decoder showed every one as a black box. That covers Firefox on Linux without
+  // the system's FFmpeg, Windows "N" without the Media Feature Pack, and Opera on Linux.
+  // There the add-on plays them itself with FFmpeg's decoders in WebAssembly (2026-12-15). That
+  // happens when the browser says it can't play H.264 (canPlayType), or when a video fails with a
+  // decoding error. `softVideo: "always"` in the add-on's storage uses it for every video (tests).
+  let softVideoAlways = false, noH264 = null, softModP = null;
+  function lacksH264() {
+    if (noH264 === null) {
+      try { noH264 = document.createElement("video").canPlayType('video/mp4; codecs="avc1.64001F"') === ""; } catch (e) { noH264 = false; }
+    }
+    return noH264;
+  }
+  function softWanted() { return softVideoAlways || lacksH264(); }
+  function loadSoftVideo() {
+    if (!softModP) softModP = import(api.runtime.getURL("softvideo.mjs"));
+    return softModP;
+  }
+  // What the player reads: a Reddit video's DASH manifest (its picture and its sound), else
+  // the MP4 itself (a smaller rendition when Reddit's page offered one: packagedMp4). Nothing
+  // for a video that isn't an MP4 (a WebM the browser plays itself; the player has only H.264).
+  function softSourceOf(video) {
+    const dash = video.getAttribute("data-dash-url");
+    if (dash && /^https:\/\/v\.redd\.it\//.test(dash)) return { manifest: dash };
+    const source = video.querySelector("source[src]");
+    const s = video.getAttribute("data-orr-soft-src") || video.currentSrc || video.src || (source && source.src) || "";
+    if (!/^https:\/\//i.test(s)) return null;
+    const mp4 = /\.(mp4|gifv|m4v|mov)(\?|#|$)|[?&]format=mp4|packaged-media\.redd\.it\/|\/\/v\.redd\.it\//i.test(s) || (source && /mp4/i.test(source.type || ""));
+    return mp4 ? { url: s } : null;
+  }
+  function useSoftVideo(video, playNow) {
+    if (!video || video._orrSoftP || video.srcObject) return;
+    const src = softSourceOf(video);
+    if (!src) return;
+    video.dataset.orrSoft = "1";
+    // (the browser's own controls can't drive this player, and show an error: the add-on's bar
+    // instead — data-orr-hc: controls hidden until hovered, see hideVideoControls)
+    if (video.controls || video.dataset.orrHc) addVideoControls(video);
+    let want = false;
+    const ready = loadSoftVideo().then((m) => m.attach(video, src, { onError: () => softVideoFailed(video) }));
+    video._orrSoftP = ready;
+    // (until the player is in, a play asked for waits for it: attach puts the real ones in)
+    Object.defineProperty(video, "play", { configurable: true, value: () => { want = true; return ready.then((p) => (want ? p.play() : undefined)); } });
+    Object.defineProperty(video, "pause", { configurable: true, value: () => { want = false; } });
+    ready.catch((e) => {
+      try { console.info("[Classic Layout for Reddit] couldn't load the add-on's video player: " + (e && e.message ? e.message : e)); } catch (x) { /* no console */ }
+      softVideoFailed(video);
+    });
+    if (playNow || video.autoplay) video.play().catch(() => {});
+  }
+  function softVideoFailed(video) {
+    if (!video.isConnected || video.dataset.orrSoftFailed) return;
+    video.dataset.orrSoftFailed = "1";
+    const p = document.createElement("p");
+    p.className = "orr-video-note";
+    p.textContent = "This browser can't play this video (it has no H.264 decoder), and the add-on's own player couldn't either.";
+    (video.closest(".orr-video-wrap") || video).insertAdjacentElement("afterend", p);
+  }
+  // A video that fails to play: the add-on's own player takes it over, in a browser without
+  // H.264, or when the failure was a decoding one; at once if it had been asked to play.
+  let softWatching = false;
+  function watchVideoFailures() {
+    if (softWatching) return;
+    softWatching = true;
+    document.addEventListener("play", (e) => { if (e.target && e.target.tagName === "VIDEO") e.target._orrPlayAsked = Date.now(); }, true);
+    document.addEventListener("error", (e) => {
+      const el = e.target;
+      const video = el && el.tagName === "VIDEO" ? el : el && el.tagName === "SOURCE" && el.parentElement && el.parentElement.tagName === "VIDEO" ? el.parentElement : null;
+      if (!video || video._orrSoftP || video.srcObject) return;
+      const err = video.error;
+      const undecodable = err && (err.code === 3 || (err.code === 4 && /codec|decod|NO_SUPPORTED_STREAMS|unsupported/i.test(err.message || "")));
+      if (!softWanted() && !undecodable) return;
+      useSoftVideo(video, video.autoplay || Date.now() - (video._orrPlayAsked || 0) < 15000); // (an MP4 only: softSourceOf)
+    }, true);
+  }
+
   // dash.js's own representation-selection logic throws internally against
   // Reddit's raw manifest ("period[i.index] is undefined" / "entries() is not
   // iterable") — happens during initial selection, not just later ABR
@@ -4757,7 +4836,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   // instead of a URL — more fragile than this is worth for now.
 
   function wireRedditVideo(video) {
-    if (!video || video.dataset.orrDashWired) return;
+    if (!video || video.dataset.orrDashWired || video._orrSoftP) return;
+    if (softWanted()) { useSoftVideo(video); return; } // (no H.264 here: it plays picture and sound itself)
     const dashUrl = video.getAttribute("data-dash-url") || "";
     if (!dashUrl) return; // no separate audio track — the plain <source> already plays fine
     video.dataset.orrDashWired = "1";
@@ -5198,6 +5278,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   }
   function enhanceVideoControls(scope) {
     const root = scope && scope.querySelectorAll ? scope : document;
+    if (softWanted()) { try { root.querySelectorAll("video").forEach((v) => useSoftVideo(v)); } catch (e) {} }
     try { root.querySelectorAll(".expando video, video.reddit-video, video.orr-directvideo, .orr-oembed video").forEach(addVideoControls); } catch (e) {}
   }
 
@@ -6634,7 +6715,11 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       .sort((a, b) => a.height - b.height);
     if (!opts.length) return null;
     const fit = opts.filter((o) => o.height && o.height <= 720);
-    return fit.length ? fit[fit.length - 1] : opts[0];
+    const best = Object.assign({}, fit.length ? fit[fit.length - 1] : opts[0]);
+    // (≤ 480 lines for the add-on's own player, which decodes in software: softvideo.mjs)
+    const small = opts.filter((o) => o.height && o.height <= 480);
+    if (small.length && small[small.length - 1].url !== best.url) best.small = small[small.length - 1].url;
+    return best;
   }
 
   // One <shreddit-post> → the `data` object of a t3 in Reddit's JSON.
@@ -6702,7 +6787,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         // <video> plays it with sound — no dash.js and no v.redd.it access needed
         // (v.redd.it itself 403s us; see redditVideoReachable).
         d.is_video = true;
-        d.media = { reddit_video: { fallback_url: mp4.url, width: mp4.width, height: mp4.height, has_audio: false, orr_muxed: true } };
+        d.media = { reddit_video: { fallback_url: mp4.url, width: mp4.width, height: mp4.height, has_audio: false, orr_muxed: true, orr_soft_url: mp4.small || null } };
       } else if (gifMp4) {
         // post-type "gif": Reddit serves the GIF as a silent MP4 rendition
         d.is_video = true;
@@ -10192,6 +10277,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       return;
     }
     if (!prefs.enabled) { unhideGuard(); return; } // extension off → leave new Reddit alone
+    try { softVideoAlways = ((await api.storage.local.get("softVideo")) || {}).softVideo === "always"; } catch (e) { /* not set */ }
+    watchVideoFailures(); // (a browser without H.264: the add-on's own video player)
     // (its address without the extras Reddit's browser check adds to it)
     if (mediaSrc) { showMediaPage(mediaSrc, location.origin + "/media?url=" + encodeURIComponent(mediaSrc)); return; }
     if (videoId) { openVideoPost(videoId); return; }
