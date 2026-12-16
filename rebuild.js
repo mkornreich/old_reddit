@@ -7846,12 +7846,32 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
 
   // ---- a subreddit's own look: old reddit's page for it, its stylesheet, its header ----
   const oldSubCache = new Map(); // sub (lowercase) -> Promise<old | null>, for this page's life
+  // Old reddit's page for a subreddit refused (403). Logged out, Reddit sometimes refuses them
+  // all for hours while new Reddit's own pages still come ("blocked by network security", a
+  // 190 KB page; seen 2026-12-15), and a private or banned subreddit's is refused for good.
+  // Each page used to ask again, twice (the look's early fetch and the sidebar). Now a
+  // subreddit refused twice in a row isn't asked again for a while, nor is any subreddit once
+  // two in a row were refused. (One refusal is allowed: an early fetch during Reddit's
+  // first-visit browser check gets nothing, and the sidebar asks again.) Any answer clears it.
+  const OLD_REFUSED_MS = 10 * 60000;
+  const oldRefused = { subs: new Map(), until: 0 }; // subs: key → { n: refusals in a row, until }, since the last answer
+  function oldSubRefused(key) {
+    const now = Date.now(), r = oldRefused.subs.get(key);
+    return now < oldRefused.until || !!(r && now < r.until);
+  }
+  function noteOldSubAnswer(key, refused) {
+    if (!refused) { oldRefused.subs.clear(); oldRefused.until = 0; return; }
+    const r = oldRefused.subs.get(key) || { n: 0, until: 0 };
+    if (++r.n >= 2) r.until = Date.now() + OLD_REFUSED_MS;
+    oldRefused.subs.set(key, r);
+    if (oldRefused.subs.size >= 2) oldRefused.until = Date.now() + OLD_REFUSED_MS;
+  }
   function fetchOldSub(sub) {
     const key = sub.toLowerCase();
     if (oldSubCache.has(key)) return oldSubCache.get(key);
-    // An extra on the old site (its own page for the sub): not while its minute is nearly spent
-    // (the sidebar is new Reddit's then, and the look the one remembered, if any).
-    if (oldSiteLow()) return Promise.resolve(null);
+    // An extra on the old site (its own page for the sub): not while its minute is nearly spent,
+    // nor while it's refusing (the sidebar is new Reddit's then, and the look the one remembered, if any).
+    if (oldSiteLow() || oldSubRefused(key)) return Promise.resolve(null);
     const p = (async () => {
       const get = (name) => redditFetch(location.origin + "/r/" + encodeURIComponent(name) + "+" + encodeURIComponent(name) + "/",
         { credentials: "include", headers: { Accept: "text/html" } });
@@ -7863,7 +7883,11 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         try { if (res.body) res.body.cancel(); } catch (e) { /* not needed */ }
         res = await get(m[1]);
       }
-      if (!res.ok) return null;
+      if (res.status === 403 || res.ok) noteOldSubAnswer(key, res.status === 403);
+      if (!res.ok) {
+        try { if (res.body) res.body.cancel(); } catch (e) { /* not needed */ }
+        return null;
+      }
       // The sidebar, then the listing (its rows show the sub's thumbnail / flair settings):
       // stop at the listing's end — the footer isn't needed.
       let text = "";
