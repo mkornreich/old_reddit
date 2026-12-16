@@ -9,6 +9,7 @@
 //     first page where Reddit says you're logged out;
 //  2. logged out, browsing (a themed subreddit, a thread sorted by new, collapsing a comment)
 //     writes none of it to storage.local — all of it to storage.session;
+//     (the subreddit's look only when old reddit's page for it isn't refused: else untested);
 //  3. the page still uses them: the thread shows as visited on the listing;
 //  4. (Chromium) after the browser restarts, they're all gone: the thread isn't marked visited;
 //  5. logged in (a stand-in me.json), the same records are kept in storage.local, and the
@@ -119,8 +120,14 @@ console.log("local record keys:", localRecords.join(", ") || "none", "| moved fl
 ok(!Object.keys(SEED).some((k) => has(local, k)) && local.orrRecordsMoved === true && has(sess.threadVisits, "t3_seedold") && (sess.recentSubs || []).includes("seedsub") && has(sess, "orrSubTheme:seedsub") && sess.over18 === true,
   `logged out: the records an older version left on disk moved to the session memory (local: ${localRecords.join(", ") || "none"})`);
 ok(localRecords.length === 0, `logged out: nothing written to disk (${localRecords.join(", ") || "no record keys in storage.local"})`);
+// A subreddit's look comes from old reddit's page for it, which Reddit sometimes refuses
+// logged out (403, for hours; 2026-12-15): then there's no look to keep, and that part is untested.
+const oldStatus = await page.evaluate((sub) => fetch("/r/" + sub + "+" + sub + "/", { credentials: "include", headers: { Accept: "text/html" } })
+  .then((r) => { try { r.body.cancel(); } catch (e) { /* */ } return r.status; }).catch(() => 0), SUB);
+const lookTestable = oldStatus === 200 || has(sess, "orrSubTheme:" + SUB);
+if (!lookTestable) console.log(`NOT TESTED: r/${SUB}'s look in the session memory (old reddit's page for it was refused: HTTP ${oldStatus})`);
 ok(has(sess.threadVisits, t.t3) && has(sess.visitedPosts, t.t3) && (sess.recentSubs || []).some((s) => s.toLowerCase() === SUB) &&
-   (sess.commentSorts || {})[SUB] === "new" && has(sess.collapsedComments, t.t3) && has(sess, "orrSubTheme:" + SUB),
+   (sess.commentSorts || {})[SUB] === "new" && has(sess.collapsedComments, t.t3) && (!lookTestable || has(sess, "orrSubTheme:" + SUB)),
   `logged out: they're in the session memory (thread ${has(sess.threadVisits, t.t3)}, post ${has(sess.visitedPosts, t.t3)}, recent subs ${JSON.stringify(sess.recentSubs)}, comment sort ${(sess.commentSorts || {})[SUB]}, collapsed ${has(sess.collapsedComments, t.t3)}, look ${has(sess, "orrSubTheme:" + SUB)})`);
 await page.goto(R + "/r/" + SUB + "/", { waitUntil: "domcontentloaded" }).catch(() => {});
 await page.waitForSelector("html.orr-rebuilt #siteTable .thing.link", { timeout: 40000 }).catch(() => {});
