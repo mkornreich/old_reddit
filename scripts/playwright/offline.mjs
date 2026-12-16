@@ -723,6 +723,141 @@ check("logged in (JSON): stickied + distinguished moderator → \"stickied comme
   sticky.jsonMod.stickied && sticky.jsonMod.label === "stickied comment" && sticky.jsonMod.mark === " [M]" && sticky.jsonMod.markHref === "/r/s/about/moderators" &&
   /\bauthor admin\b/.test(sticky.jsonAdmin.author) && sticky.jsonAdmin.mark === " [A]" && !sticky.jsonAdmin.stickied &&
   !sticky.plain.stickied && sticky.plain.label === "" && sticky.plain.mark === "" && sticky.plain.author === "author may-blank", JSON.stringify([sticky.jsonMod, sticky.jsonAdmin, sticky.plain]));
+// What else Reddit says about a comment, as old reddit shows it (v3.17.50). Logged out, from the
+// thread page (markup seen 2026-12-16 on r/AskHistorians, r/AskReddit): a moderator's comment is
+// <shreddit-comment-badges distinguished-as="MODERATOR"> (is-mod-distinguished only sometimes); a
+// subreddit that hides new comments' scores sends "1" with <shreddit-comment-action-row
+// is-score-hidden>; one Reddit folds (an AutoModerator sticky set to collapse) has `collapsed`;
+// "• Edited <faceplate-timeago ts>" and the cake-day picture sit in the comment's own line.
+const cmx = await page.evaluate(() => {
+  const R = globalThis.ORR_REBUILD;
+  const meta = (id, author, extra) => `<div slot="commentMeta"><faceplate-tracker noun="comment_author"><a href="/user/${author}/">${author}</a></faceplate-tracker>${extra.cake ? '<span><img src="https://www.redditstatic.com/shreddit/assets/illustrations/cake-day.svg" alt="Cake icon"></span>' : ""}
+    <shreddit-comment-badges thing-id="${id}"${extra.badges || ""}></shreddit-comment-badges> <span aria-hidden="true">•</span>
+    <faceplate-tracker noun="comment_time"><a href="/r/AskHistorians/comments/1ylc9u4/comment/${id.slice(3)}/"><faceplate-timeago ts="2026-12-15T14:58:06.836Z"><time>21h ago</time></faceplate-timeago></a></faceplate-tracker>
+    ${extra.edited ? `<span aria-hidden="true">•</span><span> Edited <faceplate-timeago ts="${extra.edited}"><time>14h ago</time></faceplate-timeago></span>` : ""}</div>`;
+  const row = (id, hidden) => `<shreddit-comment-action-row slot="actionRow" comment-id="${id}" score="1"${hidden ? ' is-score-hidden=""' : ""}></shreddit-comment-action-row>`;
+  const html = `<shreddit-comment thingid="t1_auto" author="AutoModerator" score="1" created="2026-12-15T09:28:45.488000+0000" permalink="/r/AskHistorians/comments/1ylc9u4/comment/auto/" depth="0" collapsed="" is-mod-distinguished="">
+      ${meta("t1_auto", "AutoModerator", { badges: ' distinguished-as="MODERATOR" locked="" stickied=""' })}<div class="md" slot="comment"><p>Welcome to /r/AskHistorians.</p></div>${row("t1_auto", true)}</shreddit-comment>
+    <shreddit-comment thingid="t1_ans" author="AyeBraine" score="1" created="2026-12-15T14:58:06.836000+0000" permalink="/r/AskHistorians/comments/1ylc9u4/comment/ans/" depth="0">
+      ${meta("t1_ans", "AyeBraine", { badges: ' distinguished-as="MODERATOR"' })}<div class="md" slot="comment"><p>An answer.</p></div>${row("t1_ans", true)}
+      <shreddit-comment thingid="t1_kid" author="baker" score="7" created="2026-12-15T16:00:00.000000+0000" permalink="/r/AskHistorians/comments/1ylc9u4/comment/kid/" depth="1" parentid="t1_ans">
+        ${meta("t1_kid", "baker", { cake: true, edited: "2026-12-15T21:49:15.046Z" })}<div class="md" slot="comment"><p>Thanks!</p></div>${row("t1_kid", false)}</shreddit-comment></shreddit-comment>
+    <shreddit-comment thingid="t1_adm" author="reddit" score="9" created="2026-12-15T10:00:00.000000+0000" permalink="/r/AskHistorians/comments/1ylc9u4/comment/adm/" depth="0">
+      ${meta("t1_adm", "reddit", { badges: ' distinguished-as="ADMIN"' })}<div class="md" slot="comment"><p>Official.</p></div>${row("t1_adm", false)}</shreddit-comment>
+    <shreddit-comment thingid="t1_del" author="[deleted]" is-comment-deleted="" collapsed="" score="1" depth="0" permalink="/r/AskHistorians/comments/1ylc9u4/comment/del/">
+      ${meta("t1_del", "[deleted]", {})}${row("t1_del", false)}</shreddit-comment>`;
+  const tree = R.commentsFromHtml(R.parseHtmlDoc(html), "t3_1ylc9u4");
+  const out = (d) => { const w = document.createElement("div"); w.innerHTML = R.buildComment(d, { linkId: "t3_1ylc9u4" }); const t = w.firstElementChild;
+    const tl = t.querySelector(":scope > .entry > .tagline"), ex = tl.querySelector("a.expand"), ed = tl.querySelector("time.edited-timestamp");
+    return { folded: t.classList.contains("collapsed"), expand: ex.textContent, expanded: ex.getAttribute("aria-expanded"), score: tl.querySelector(".score").textContent,
+      dataScore: t.hasAttribute("data-score"), mark: Array.from(tl.querySelectorAll(":scope > .userattrs")).map((u) => u.textContent).join("|"), author: (tl.querySelector(".author") || {}).className || "",
+      edited: ed ? { text: ed.textContent, title: ed.getAttribute("title"), afterTime: !!(ed.previousElementSibling && ed.previousElementSibling.matches("time:not(.edited-timestamp)")) } : null,
+      cake: !!tl.querySelector(".userattrs .cakeday") }; };
+  const pick = (d) => ({ distinguished: d.distinguished, score_hidden: d.score_hidden, collapsed: d.collapsed, edited: d.edited, cake: !!d.author_cakeday });
+  const auto = tree[0], ans = tree[1], kid = ans && ans.data.replies.data.children[0], adm = tree[2], del = tree[3];
+  const base = { name: "t1_j", author: "y", score: 5, created_utc: 1.7e9, body_html: '<div class="md"><p>hi</p></div>', permalink: "/r/s/comments/a/t/j/", subreddit: "s" };
+  const jsonOut = (o) => out(Object.assign({}, base, o));
+  return {
+    auto: auto && Object.assign(pick(auto.data), out(auto.data)), ans: ans && Object.assign(pick(ans.data), out(ans.data)),
+    kid: kid && Object.assign(pick(kid.data), out(kid.data)), adm: adm && Object.assign(pick(adm.data), out(adm.data)), del: del && Object.assign(pick(del.data), out(del.data)),
+    jsonFolded: jsonOut({ collapsed: true, collapsed_reason_code: "LOW_SCORE" }), jsonDeleted: jsonOut({ collapsed: true, author: "[deleted]", collapsed_reason_code: "DELETED" }),
+    jsonEdited: jsonOut({ edited: 1.7e9 + 3600, author_cakeday: true }), jsonPlain: jsonOut({ edited: false }),
+    userComment: (() => { const w = document.createElement("div"); w.innerHTML = R.buildUserComment(Object.assign({}, base, { edited: 1.7e9 + 60, distinguished: "moderator", link_title: "t" }), {});
+      return { edited: !!w.querySelector(".tagline time.edited-timestamp"), mod: !!w.querySelector(".tagline a.author.moderator") }; })(),
+  };
+});
+check("logged out: AutoModerator's collapsed, score-hidden sticky → [M] (distinguished-as), \"score hidden\", folded with [+]",
+  cmx.auto && cmx.auto.distinguished === "moderator" && cmx.auto.score_hidden === true && cmx.auto.collapsed === true &&
+  cmx.auto.folded && cmx.auto.expand === "[+]" && cmx.auto.expanded === "false" && cmx.auto.score === "score hidden" && !cmx.auto.dataScore && cmx.auto.mark === " [M]", JSON.stringify(cmx.auto));
+check("logged out: a moderator's answer (distinguished-as, no is-mod-distinguished) has [M], its hidden score isn't \"1 point\", it's open",
+  cmx.ans && cmx.ans.distinguished === "moderator" && cmx.ans.score === "score hidden" && !cmx.ans.folded && cmx.ans.expand === "[–]" && cmx.ans.mark === " [M]" &&
+  cmx.ans.edited === null && !cmx.ans.cake, JSON.stringify(cmx.ans));
+check("logged out: its edited reply has old reddit's * after the time (\"last edited … ago\"), the cake, its own score",
+  cmx.kid && cmx.kid.edited && cmx.kid.edited.text === "*" && /^last edited \d+ \w+ ago$/.test(cmx.kid.edited.title) && cmx.kid.edited.afterTime &&
+  cmx.kid.cake && cmx.kid.mark === "cake day" && cmx.kid.score === "7 points" && cmx.kid.distinguished === null && !cmx.kid.folded, JSON.stringify(cmx.kid));
+check("logged out: an admin's comment (distinguished-as=\"ADMIN\") has [A]", cmx.adm && cmx.adm.distinguished === "admin" && cmx.adm.mark === " [A]" && /\bauthor admin\b/.test(cmx.adm.author), JSON.stringify(cmx.adm));
+check("a deleted comment Reddit folds stays open (its replies are what's left)", cmx.del && cmx.del.collapsed === true && !cmx.del.folded && cmx.jsonDeleted && !cmx.jsonDeleted.folded, JSON.stringify([cmx.del, cmx.jsonDeleted]));
+check("logged in (JSON): collapsed → folded with [+]; edited → *; author_cakeday → the cake; neither on a plain comment",
+  cmx.jsonFolded.folded && cmx.jsonFolded.expand === "[+]" && cmx.jsonEdited.edited && /^last edited \d+ years? ago$/.test(cmx.jsonEdited.edited.title) &&
+  cmx.jsonEdited.cake && !cmx.jsonPlain.edited && !cmx.jsonPlain.cake && !cmx.jsonPlain.folded, JSON.stringify([cmx.jsonFolded, cmx.jsonEdited, cmx.jsonPlain]));
+check("a user page's comment: the * when edited, the green name when a moderator's", cmx.userComment.edited && cmx.userComment.mod, JSON.stringify(cmx.userComment));
+
+// Posts: a poll's choices (logged out, <shreddit-post-poll>; logged in, poll_data — with counts
+// once voting closed), the share of votes that were up (upvote-ratio / upvote_ratio) in old
+// reddit's box beside the thread, OC, edited, flair css classes, the suggested sort, contest mode.
+const pst = await page.evaluate(() => {
+  const R = globalThis.ORR_REBUILD;
+  const soon = new Date(Date.now() + 26 * 3600e3).toISOString().replace("Z", "000+0000");
+  const html = `<shreddit-post id="t3_1ylud99" post-type="poll" permalink="/r/polls/comments/1ylud99/is_switch_hiding/" content-href="https://www.reddit.com/r/polls/comments/1ylud99/is_switch_hiding/"
+      subreddit-name="polls" domain="self.polls" post-title="Is switch hiding cheating?" author="q" score="1200" upvote-ratio="0.9164989939637826" comment-count="40" created-timestamp="2026-12-15T23:19:13.067000+0000">
+    <shreddit-post-poll post-id="t3_1ylud99"><div><span> Closes <faceplate-timeago ts="${soon}"></faceplate-timeago></span><span>• <faceplate-number number="2512" pretty=""></faceplate-number> total votes</span></div>
+    <div><faceplate-tracker noun="text"><faceplate-radio-input name="poll" value="33948811">Yes</faceplate-radio-input></faceplate-tracker><faceplate-tracker noun="text"><faceplate-radio-input name="poll" value="33948812">No</faceplate-radio-input></faceplate-tracker><faceplate-tracker noun="text"><faceplate-radio-input name="poll" value="33948813">results</faceplate-radio-input></faceplate-tracker></div>
+    <div><button disabled><span>Vote</span></button></div></shreddit-post-poll></shreddit-post>`;
+  const d = R.postFromShreddit(R.parseHtmlDoc(html).querySelector("shreddit-post"));
+  const box = (h) => { const w = document.createElement("div"); w.innerHTML = h; return w; };
+  const exp = R.postExpando(d);
+  const ew = box(exp ? exp.html : "");
+  const pollOut = (w) => ({ options: Array.from(w.querySelectorAll(".orr-poll-option .orr-poll-text"), (x) => x.textContent), counts: Array.from(w.querySelectorAll(".orr-poll-count"), (x) => x.textContent),
+    bars: w.querySelectorAll(".orr-poll-bar").length, meta: (w.querySelector(".orr-poll-meta") || {}).textContent || "", vote: !!w.querySelector(".orr-poll-meta a[href$='/#orr-native']"), mine: (w.querySelector(".orr-poll-mine .orr-poll-text") || {}).textContent || "" });
+  const closed = { name: "t3_p", id: "p", is_self: true, selftext_html: '<div class="md"><p>Which?</p></div>', permalink: "/r/polls/comments/p/x/",
+    poll_data: { voting_end_timestamp: Date.now() - 3 * 86400e3, total_vote_count: 10, user_selection: "2", options: [{ id: "1", text: "A", vote_count: 6 }, { id: "2", text: "B", vote_count: 4 }] } };
+  const cw = box(R.postExpando(closed).html);
+  const li = box(R.linkInfoHtml(Object.assign({}, d, { created_utc: 1765000000 })));
+  const liHidden = box(R.linkInfoHtml({ id: "abc", created_utc: 1765000000, score: 5, hide_score: true }));
+  const item = box(R.buildItem({ name: "t3_i", id: "i", title: "T", author: "a", subreddit: "s", permalink: "/r/s/comments/i/t/", created_utc: 1.7e9, edited: 1.7e9 + 7200,
+    is_original_content: true, author_cakeday: true, link_flair_text: "Team", link_flair_css_class: "team-x bad\"class", author_flair_css_class: "logo", author_flair_text: "", url: "https://example.com/", domain: "example.com", score: 3, num_comments: 0 }, {}));
+  const page = (post, sort) => box(R.buildCommentsBody([{ data: { children: [{ kind: "t3", data: post }] } }, { data: { children: [] } }], { sort }).inner);
+  const qa = Object.assign({}, closed, { name: "t3_q", id: "q", subreddit: "IAmA", title: "AMA", score: 50, upvote_ratio: 0.8, created_utc: 1765000000, suggested_sort: "qa" });
+  const sortOf = (w) => ({ bold: (w.querySelector(".commentarea .menuarea a[style*='bold']") || {}).textContent, suggested: !!w.querySelector(".commentarea .menuarea .orr-suggested-sort"),
+    linkinfo: !!w.querySelector(".side .linkinfo"), contest: !!w.querySelector(".commentarea .orr-contest-mode") });
+  return {
+    d: { is_self: d.is_self, ratio: d.upvote_ratio, poll: d.poll_data && { n: d.poll_data.options.length, total: d.poll_data.total_vote_count, ends: d.poll_data.voting_end_timestamp > Date.now() } },
+    exp: exp && exp.type, open: pollOut(ew), closed: Object.assign(pollOut(cw), { text: !!cw.querySelector(".md p") }),
+    li: { text: Array.from(li.querySelectorAll(".linkinfo > div"), (x) => x.textContent.replace(/\s+/g, " ").trim()).join(" "), short: (li.querySelector(".shortlink input") || {}).value || "", time: !!li.querySelector(".date time[datetime][title]") },
+    liHidden: { score: !!liHidden.querySelector(".score"), short: (liHidden.querySelector(".shortlink input") || {}).value || "" },
+    item: { oc: (item.querySelector(".tagline .oc-tag") || {}).textContent || "", ocFirst: !!item.querySelector(".tagline > .oc-tag:first-child"),
+      edited: !!item.querySelector(".tagline time + time.edited-timestamp"), cake: !!item.querySelector(".tagline .userattrs .cakeday"),
+      thing: item.firstElementChild.className, flair: (item.querySelector(".tagline .flair") || {}).className || "" },
+    qa: sortOf(page(qa)), qaAsked: sortOf(page(qa, "new")), plain: sortOf(page(Object.assign({}, qa, { suggested_sort: null }))), random: sortOf(page(Object.assign({}, qa, { suggested_sort: "random", contest_mode: true }))),
+    sug: [R.suggestedSortOf({ suggested_sort: "confidence" }), R.suggestedSortOf({ suggested_sort: "QA" }), R.suggestedSortOf({ suggested_sort: "live" }), R.suggestedSortOf(null)],
+  };
+});
+check("logged out: a poll post (<shreddit-post-poll>) is a self post with its choices, total and closing time; upvote-ratio read",
+  pst.d.is_self && Math.abs(pst.d.ratio - 0.9165) < 1e-3 && pst.d.poll && pst.d.poll.n === 3 && pst.d.poll.total === 2512 && pst.d.poll.ends, JSON.stringify(pst.d));
+check("…its box lists the choices (no counts logged out), \"2,512 votes · voting closes in 1 day · vote on Reddit ↗\"",
+  pst.exp === "selftext" && pst.open.options.join("|") === "Yes|No|results" && pst.open.counts.length === 0 && pst.open.bars === 0 &&
+  /^2,512 votes · voting closes in 1 day · vote on Reddit/.test(pst.open.meta) && pst.open.vote, JSON.stringify(pst.open));
+check("a closed poll (JSON, counts sent): the post's text, then bars, \"6 (60%)\", your vote marked, \"voting closed 3 days ago\", no vote link",
+  pst.closed.text && pst.closed.options.join("|") === "A|B" && pst.closed.counts.join("|") === "6 (60%)|4 (40%)" && pst.closed.bars === 2 && pst.closed.mine === "B" &&
+  /^10 votes · voting closed 3 days ago$/.test(pst.closed.meta) && !pst.closed.vote, JSON.stringify(pst.closed));
+check("old reddit's box beside a thread: the day it was posted, \"1,200 points (92% upvoted)\", the short link",
+  /^this post was submitted on \d+ \w{3} 2025 1,200 points \(92% upvoted\) shortlink:$/.test(pst.li.text) && pst.li.short === "https://redd.it/1ylud99" && pst.li.time &&
+  !pst.liHidden.score && pst.liHidden.short === "https://redd.it/abc", JSON.stringify([pst.li, pst.liHidden]));
+check("a post: OC first in its line, * after its time when edited, the cake, flair css classes (only plain ones) for the subreddit's stylesheet",
+  pst.item.oc === "OC" && pst.item.ocFirst && pst.item.edited && pst.item.cake && /\blinkflair linkflair-team-x\b/.test(pst.item.thing) && !/bad/.test(pst.item.thing) &&
+  pst.item.flair === "flair flair-logo", JSON.stringify(pst.item));
+check("the thread's suggested sort is the one marked, \"(suggested)\", when none was asked for; an asked one wins; contest mode says so",
+  pst.qa.bold === "qa" && pst.qa.suggested && pst.qa.linkinfo && pst.qaAsked.bold === "new" && !pst.qaAsked.suggested &&
+  pst.plain.bold === "best" && !pst.plain.suggested && pst.random.bold === "best" && !pst.random.suggested && pst.random.contest && !pst.qa.contest &&
+  pst.sug.join("|") === "best|qa||", JSON.stringify([pst.qa, pst.qaAsked, pst.plain, pst.random, pst.sug]));
+// A closed poll, logged out (r/polls 1yfaw3l, 2026-12-16): "Poll closed", the total, then each
+// choice's text over its bar with its own count.
+const closedPoll = await page.evaluate(() => {
+  const R = globalThis.ORR_REBUILD;
+  const opt = (text, pct, n) => `<div> <!-- Option text on top --> <div> <span>${text}</span> </div> <!-- Progress bar and vote count on bottom --> <div> <div>
+    <rpl-tooltip content="1122 votes from core contributors" placement="bottom-start" trigger="hover"> <div style="width: ${pct}%;"> <div style="width: 73.2%;"></div> </div> </rpl-tooltip> </div>
+    <div> <faceplate-number number="${n}" pretty=""></faceplate-number> </div> </div> </div>`;
+  const html = `<shreddit-post id="t3_1yfaw3l" post-type="poll" permalink="/r/polls/comments/1yfaw3l/x/" subreddit-name="polls" domain="self.polls" post-title="Q" author="q" score="10" created-timestamp="2026-12-01T10:00:00.000000+0000">
+    <shreddit-post-poll post-id="t3_1yfaw3l"> <div> <span>Poll closed</span> <span> <faceplate-number number="3510" pretty=""></faceplate-number> votes </span> </div>
+    <div> ${opt("Yes", 43.6, 1531)} ${opt("No", 56.4, 1979)} </div> </shreddit-post-poll></shreddit-post>`;
+  const d = R.postFromShreddit(R.parseHtmlDoc(html).querySelector("shreddit-post"));
+  const w = document.createElement("div"); w.innerHTML = (R.postExpando(d) || {}).html || "";
+  return { poll: d.poll_data, options: Array.from(w.querySelectorAll(".orr-poll-text"), (x) => x.textContent), counts: Array.from(w.querySelectorAll(".orr-poll-count"), (x) => x.textContent),
+    bars: w.querySelectorAll(".orr-poll-bar").length, meta: (w.querySelector(".orr-poll-meta") || {}).textContent || "", vote: !!w.querySelector(".orr-poll-meta a") };
+});
+check("logged out: a closed poll's results — each choice with its count and share, \"3,510 votes · voting closed\", no vote link",
+  closedPoll.poll && closedPoll.poll.orr_closed && closedPoll.options.join("|") === "Yes|No" && closedPoll.counts.join("|") === "1,531 (44%)|1,979 (56%)" && closedPoll.bars === 2 &&
+  closedPoll.meta === "3,510 votes · voting closed" && !closedPoll.vote, JSON.stringify(closedPoll));
 console.log(fail ? `\n${fail} FAILED` : "\nALL PASS");
 await browser.close();
 process.exit(fail ? 1 : 0);
