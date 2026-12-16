@@ -8669,7 +8669,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       if (!h.d) { s.gone++; return; }
       if ((h.d.num_comments || 0) <= rec.c) return;
       s.shown++;
-      table.insertAdjacentHTML("beforeend", buildItem(h.d, { rank: s.shown, odd: s.shown % 2 === 1, showSub: true, expandoButton: true }));
+      // (parsed apart, then put in: the row's HTML isn't written into the page as a string)
+      table.append(...Array.from(parseInert(buildItem(h.d, { rank: s.shown, odd: s.shown % 2 === 1, showSub: true, expandoButton: true })).body.childNodes));
       const ul = table.querySelector(":scope > [id='thing_" + t3 + "'] .entry .flat-list.buttons");
       if (ul) ul.insertAdjacentHTML("beforeend", `<li><a href="#" class="orr-untrack" title="Stop following this thread's new comments (until you open it again)">untrack</a></li>`);
       enhanceNewItems(table);
