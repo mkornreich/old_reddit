@@ -31,6 +31,10 @@ What it does:
   one line with its "(N children)". Comments new since your last visit are flagged.
 - **Night mode** — dark theme (off by default, toggle in the popup).
 - **Filters** — hide posts by subreddit / user / domain / title keyword (Options).
+- **Hide posts you've seen** *(Options, off by default)* — a listing leaves out the posts
+  you saw in it (or any listing) on an earlier visit, so checking a subreddit each day shows
+  what's new; a post you opened that has new comments stays. With **Hide already-read
+  posts**, the threads you opened go too.
 - **User tags & hover cards** — colored labels on users; hover a name or subreddit
   for a quick info card. On a subreddit (or a combined `r/a+b`), hover its name at the
   top to make the sort you're looking at its default ("make **top (past week)** the
@@ -303,6 +307,7 @@ Click the toolbar button (or open the add-on's preferences in `about:addons`):
 - **Infinite scroll** — auto-load the next page of posts (on by default).
 - **Infinite scroll for comments** — auto-load "load more comments" in a thread (on by default).
 - **Filters** *(Options page)* — hide posts by subreddit / user / domain / title keyword.
+- **Hide posts you've seen** *(Options page)* — leave out posts seen in a listing on an earlier visit (off by default).
 
 Keyboard nav, comment collapse, hover cards, user tags, back-to-top and inline
 expandos are always on. All settings live in `storage.local`.

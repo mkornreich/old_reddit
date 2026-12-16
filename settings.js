@@ -16,7 +16,7 @@
     autoCollapseBots: "autoCollapseBots", compact: "compactView", nightAuto: "nightAuto",
     highContrast: "highContrast", dyslexia: "dyslexiaFont", hoverPreview: "hoverPreview",
     expandImages: "expandImages", fixedThumbnails: "fixedThumbnails", foldReadComments: "foldReadComments",
-    trackRecentSubs: "trackRecentSubs", subredditStyle: "subredditStyle", keepReadData: "keepReadData",
+    trackRecentSubs: "trackRecentSubs", subredditStyle: "subredditStyle", keepReadData: "keepReadData", hideSeen: "hideSeen",
   };
 
   // Filter lists / advanced (options page only).
@@ -272,8 +272,8 @@
   // can reach the session's memory, so it moves/clears them itself, right away; orrReadsMoved
   // tells open Reddit tabs to re-read theirs (rebuild.js rereadReadRecords, which also moves
   // anything a tab wrote to the wrong side while the switch was flipping).
-  const READ_KEYS = ["threadVisits", "visitedPosts", "subVisits"];
-  const KEPT_KEYS = ["keptThreadVisits", "keptVisitedPosts", "keptSubVisits"];
+  const READ_KEYS = ["threadVisits", "visitedPosts", "subVisits", "seenPosts"];
+  const KEPT_KEYS = ["keptThreadVisits", "keptVisitedPosts", "keptSubVisits", "keptSeenPosts"];
   async function moveReadRecords(keep) {
     if (!api.storage.session) return;
     try {
@@ -295,7 +295,7 @@
   const clearReadStatus = document.getElementById("clear-read-status");
   if (clearReadBtn) {
     clearReadBtn.addEventListener("click", async () => {
-      if (!window.confirm("Delete the record of which threads and posts you've read (and their comment counts for \"N new\") and when you last visited each subreddit? This can't be undone.")) return;
+      if (!window.confirm("Delete the record of which threads and posts you've read (and their comment counts for \"N new\"), which posts you've seen in listings, and when you last visited each subreddit? This can't be undone.")) return;
       try {
         await api.storage.local.remove(READ_KEYS.concat(KEPT_KEYS));
         if (api.storage.session) await api.storage.session.remove(READ_KEYS);

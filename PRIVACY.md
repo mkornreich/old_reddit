@@ -31,7 +31,8 @@ settings sync for your settings, favorites and filters):
 **Records of what you read**, used only to show them back to you on Reddit's pages:
 which comment threads and posts you've opened (with timestamps and comment counts, to
 highlight comments that are new since your last visit), when you last visited each
-subreddit (for "since last visit" on top/controversial), comments you collapsed,
+subreddit (for "since last visit" on top/controversial), which posts you've seen in
+listings and when (only while **Hide posts you've seen** is on, to hide them later), comments you collapsed,
 recently visited subreddits (if that option is on), the comment sort you chose per
 subreddit, copies of subreddits' own styles (so they show at once), and your answer to
 the "over 18?" question.
@@ -45,17 +46,17 @@ the "over 18?" question.
   so they're gone at the end of that session.)
 - **Exception, only if you opt in:** with **Keep read threads and subreddit visits while
   logged out** on (Options → Read threads and subreddit visits), the threads and posts
-  you open while logged out (with their comment counts) and your subreddit visits are
-  kept in `storage.local` too, so "N new", read marks and "since last visit" survive
-  closing the browser. They're kept apart from the ones saved while logged in:
+  you open while logged out (with their comment counts), the posts you've seen and your
+  subreddit visits are kept in `storage.local` too, so "N new", read marks, "since last
+  visit" and hidden seen posts survive closing the browser. They're kept apart from the ones saved while logged in:
   turning the option off moves just them back into the session's memory, so they're
   gone when the browser closes. This option applies to the device you set it on; it
   isn't synced.
 
 **Clear read threads and subreddit visits** (Options → Read threads and subreddit
 visits) deletes the record of the threads
-and posts you've read, with their comment counts, and of your subreddit visits, from all
-places at once, whether they were saved while logged in or out.
+and posts you've read, with their comment counts, of the posts you've seen, and of your
+subreddit visits, from all places at once, whether they were saved while logged in or out.
 
 Your browser's "clear history / data on exit" setting doesn't touch extension
 storage. You can clear all of it at any time by removing the extension.

@@ -1812,10 +1812,11 @@
   // session's memory and leave what was written down while logged in where it is.
   // dataCache holds what a page reads: all of it together (act.local + act.kept + act.session).
   // (subVisits: when you last visited each subreddit — reading history like threadVisits, for
-  // "since last visit" on top/controversial)
-  const ACT_KEYS = ["threadVisits", "visitedPosts", "subVisits", "collapsedComments", "commentSorts", "recentSubs"];
-  const READ_KEYS = ["threadVisits", "visitedPosts", "subVisits"];
-  const KEPT = { threadVisits: "keptThreadVisits", visitedPosts: "keptVisitedPosts", subVisits: "keptSubVisits" };
+  // "since last visit" on top/controversial; seenPosts: posts you've seen in listings, for
+  // "Hide posts you've seen" — see watchSeen)
+  const ACT_KEYS = ["threadVisits", "visitedPosts", "subVisits", "seenPosts", "collapsedComments", "commentSorts", "recentSubs"];
+  const READ_KEYS = ["threadVisits", "visitedPosts", "subVisits", "seenPosts"];
+  const KEPT = { threadVisits: "keptThreadVisits", visitedPosts: "keptVisitedPosts", subVisits: "keptSubVisits", seenPosts: "keptSeenPosts" };
   const READ_NULLS = () => Object.fromEntries(READ_KEYS.map((k) => [k, null]));
   const act = { local: {}, kept: {}, session: {} };
   const sessionArea = {
@@ -1854,29 +1855,31 @@
   // Write down one entry of a record map (or forget it: value undefined). It goes where
   // recordsArea says, and any copy in the other places goes. cap: entries kept (oldest go).
   function putRecord(key, id, value, cap) {
-    const view = dataCache[key] || (dataCache[key] = {});
-    delete view[id];
-    if (value !== undefined) view[id] = value;
+    putRecords(key, { [id]: value }, cap);
+  }
+  // Several entries of one record map at once: one read and one write of the map, not one each.
+  function putRecords(key, entries, cap) {
+    const ids = Object.keys(entries);
+    if (!ids.length) return;
+    const put = (m) => ids.forEach((id) => { delete m[id]; if (entries[id] !== undefined) m[id] = entries[id]; }); // (last: the newest)
+    put(dataCache[key] || (dataCache[key] = {}));
     recordQueue = recordQueue.then(async () => {
       const here = await recordsArea(key);
       const cur = await areaOf(here).get({ [key]: null }).catch(() => ({}));
       const m = Object.assign({}, (cur && cur[key]) || {});
-      delete m[id];
-      if (value !== undefined) {
-        m[id] = value; // (last: the newest)
-        const keys = Object.keys(m);
-        if (cap && keys.length > cap) keys.slice(0, keys.length - cap).forEach((k) => delete m[k]);
-      }
+      put(m);
+      const keys = Object.keys(m);
+      if (cap && keys.length > cap) keys.slice(0, keys.length - cap).forEach((k) => delete m[k]);
       act[here][key] = m;
       await areaOf(here).set({ [key]: m });
       for (const there of ["local", "kept", "session"]) {
         const old = there !== here && act[there][key];
-        if (!old || !Object.prototype.hasOwnProperty.call(old, id)) continue;
+        if (!old || !ids.some((id) => Object.prototype.hasOwnProperty.call(old, id))) continue;
         // (what's stored there now, not this page's copy: another tab or the Options page may
         // have changed it since, e.g. "Clear read threads and subreddit visits")
         const c = await areaOf(there).get({ [key]: null }).catch(() => ({}));
         const o = Object.assign({}, (c && c[key]) || {});
-        delete o[id];
+        ids.forEach((id) => delete o[id]);
         act[there][key] = o;
         await areaOf(there).set({ [key]: o });
       }
@@ -1902,7 +1905,8 @@
   // back past where it started (or close the tab). Each history entry notes the visits it
   // belongs to, in history.state (which the browser keeps with the entry across Back/Forward,
   // reloads and other sites): kind → { id → when your previous visit ended (unix s, 0 = none) }.
-  // Kinds: orrVisits (subreddits, see loadListing), orrThreads (threads, see markNewComments).
+  // Kinds: orrVisits (subreddits, see loadListing), orrThreads (threads, see markNewComments),
+  // orrSeen (any listing, for "Hide posts you've seen": id → when this visit started, see loadListing).
   // Pages opened from an entry inherit its notes (visitState); a page without a note for its
   // subreddit/thread (typed, bookmarked, a new tab, a link from outside the visit) starts one.
   //
@@ -1911,7 +1915,7 @@
   // itself (entryVisits) and puts them back whenever they go missing (keepVisits). They're
   // read from the entry only when the page lands on it: a fresh load (bootState, taken
   // before Reddit's scripts run) or Back/Forward (the popstate event's own state).
-  const VISIT_KINDS = ["orrVisits", "orrThreads"];
+  const VISIT_KINDS = ["orrVisits", "orrThreads", "orrSeen"];
   function pickVisits(state) {
     const out = {};
     if (state && typeof state === "object") {
@@ -2381,7 +2385,7 @@
   let subTheme = null;
   let subStyleOn = true; // Options → "Subreddit styles" (old reddit's "allow subreddits to show me custom themes")
   // issue #6 toggles (set from prefs in start())
-  let autoplayOn = false, hideReadOn = false, autoCollapseBotsOn = false, nightAutoOn = false;
+  let autoplayOn = false, hideReadOn = false, hideSeenOn = false, autoCollapseBotsOn = false, nightAutoOn = false;
   let foldReadCommentsOn = false, trackRecentSubsOn = true, keepReadOn = false;
   let dataCache = { filters: { subreddits: [], users: [], domains: [], keywords: [], flairs: [] }, userTags: {}, threadVisits: {} };
   const enhanceCache = new Map();
@@ -3668,7 +3672,10 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       const crosspost = p.getAttribute("data-crosspost") === "true";
       // A read post with new comments since your visit is kept (issue #16).
       const read = p.classList.contains("orr-visited") && !p.classList.contains("orr-has-new");
-      const hide =
+      // Seen in a listing before this visit to it (issue #16: "Hide posts you've seen"; see watchSeen)
+      const seenAt = hideSeenOn && seenCut ? Number((dataCache.seenPosts || {})[p.getAttribute("data-fullname")]) || 0 : 0;
+      const seenBefore = seenAt > 0 && seenAt < seenCut && !p.classList.contains("orr-has-new");
+      const filtered =
         (f.subreddits || []).some((s) => s && s.toLowerCase() === sub) ||
         (f.users || []).some((u) => u && u.toLowerCase() === author) ||
         (f.domains || []).some((d) => d && domain.indexOf(d.toLowerCase()) >= 0) ||
@@ -3681,7 +3688,9 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         (f.minScore != null && !isNaN(score) && score < f.minScore) ||
         (f.maxAgeHours != null && created && (now - created) > f.maxAgeHours * 3600) ||
         (hideReadOn && read);
+      const hide = filtered || seenBefore;
       p.classList.toggle("orr-filtered", hide);
+      p.classList.toggle("orr-seen-hidden", !filtered && seenBefore); // (for the banner's wording)
       p.classList.toggle("orr-highlight", !hide && hl.length > 0 && matchAny(hl, title));
     });
     updateFilteredBanner();
@@ -3692,6 +3701,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const st = document.getElementById("siteTable");
     if (!st || !st.parentNode) return;
     const n = st.querySelectorAll(".thing.link.orr-filtered").length;
+    const seen = st.querySelectorAll(".thing.link.orr-filtered.orr-seen-hidden").length;
     let bar = document.getElementById("orr-filtered-bar");
     if (!n) { if (bar) bar.remove(); st.classList.remove("orr-reveal-filtered"); return; }
     const revealing = st.classList.contains("orr-reveal-filtered");
@@ -3700,7 +3710,10 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       bar.id = "orr-filtered-bar";
       st.parentNode.insertBefore(bar, st);
     }
-    bar.innerHTML = `${n} post${n === 1 ? "" : "s"} hidden by your filters — ` +
+    const what = !seen ? `${n} post${n === 1 ? "" : "s"} hidden by your filters`
+      : seen === n ? `${n} post${n === 1 ? " you've seen is" : "s you've seen are"} hidden`
+      : `${n} posts hidden (${n - seen} by your filters, ${seen} you've seen)`;
+    bar.innerHTML = `${what} — ` +
       `<a href="#" class="orr-filtered-toggle">${revealing ? "re-hide" : "show"}</a>`;
   }
 
@@ -3908,6 +3921,59 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       if (set[p.getAttribute("data-fullname")]) p.classList.add("orr-visited");
     });
   }
+  // ---- posts you've seen in a listing: "Hide posts you've seen" (issue #16) ----
+  // A post counts as seen once at least half of it (half the screen, for a tall one) has been on
+  // screen for a second in a listing, in a tab you're looking at. Noted (seenPosts: when first
+  // seen) only while the option is on, a few at a time. applyFilters hides the ones seen before
+  // this visit to the listing started (seenCut, see loadListing).
+  const SEEN_MS = 1000, SEEN_CAP = 5000;
+  let seenCut = 0; // when this visit to the listing started (unix s); 0: not on a listing
+  let seenObs = null, seenPending = {}, seenFlushTimer = null;
+  const seenTimers = new Map();
+  function watchSeen(scope) {
+    if (!hideSeenOn || !seenCut || typeof IntersectionObserver === "undefined") return;
+    if (!seenObs) {
+      seenObs = new IntersectionObserver((entries) => entries.forEach((e) => {
+        const p = e.target;
+        const half = !document.hidden && e.isIntersecting &&
+          e.intersectionRect.height >= Math.min(e.boundingClientRect.height, window.innerHeight) / 2;
+        if (half && !seenTimers.has(p)) seenTimers.set(p, setTimeout(() => { seenTimers.delete(p); markSeen(p); }, SEEN_MS));
+        else if (!half && seenTimers.has(p)) { clearTimeout(seenTimers.get(p)); seenTimers.delete(p); }
+      }), { threshold: [0, 0.1, 0.25, 0.5, 0.75, 1] });
+      // (a tab you come back to: what's on screen now counts; the observer won't say it again)
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) { seenTimers.forEach((t) => clearTimeout(t)); seenTimers.clear(); return; }
+        document.querySelectorAll("#siteTable > .thing.link[data-orr-seen-watch]").forEach((p) => {
+          if ((dataCache.seenPosts || {})[p.getAttribute("data-fullname")]) return;
+          seenObs.unobserve(p);
+          seenObs.observe(p);
+        });
+      });
+      window.addEventListener("pagehide", flushSeen);
+    }
+    const root = scope && scope.querySelectorAll ? scope : document;
+    root.querySelectorAll("#siteTable > .thing.link[data-fullname]").forEach((p) => {
+      if (p.hasAttribute("data-orr-seen-watch")) return;
+      p.setAttribute("data-orr-seen-watch", "");
+      seenObs.observe(p);
+    });
+  }
+  function markSeen(p) {
+    if (seenObs) seenObs.unobserve(p);
+    if (!p.isConnected || document.hidden || !hideSeenOn || !seenCut) return;
+    const id = p.getAttribute("data-fullname");
+    if (!/^t3_[a-z0-9]+$/i.test(id || "") || (dataCache.seenPosts || {})[id] || seenPending[id]) return; // (first seen stays)
+    seenPending[id] = Math.floor(nowMsNow() / 1000);
+    if (!seenFlushTimer) seenFlushTimer = setTimeout(flushSeen, 2000);
+  }
+  function flushSeen() {
+    clearTimeout(seenFlushTimer);
+    seenFlushTimer = null;
+    const batch = seenPending;
+    seenPending = {};
+    putRecords("seenPosts", batch, SEEN_CAP); // (logged out: this session only, unless kept)
+  }
+
   function persistCollapse(thing, collapsed) {
     const k = postKey();
     const id = thing.getAttribute("data-fullname");
@@ -6385,6 +6451,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     markVisited(document); // before applyFilters so "hide read" can act
     markThreadNew(document); // "N new" badges + orr-has-new (so read posts with new comments aren't hidden)
     applyFilters(document);
+    watchSeen(document);
     sizeListingColumns();
     patchTags(document);
     markNewComments();
@@ -6411,6 +6478,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     markVisited(scope || document);
     markThreadNew(scope || document);
     applyFilters(scope || document);
+    watchSeen(scope || document);
     sizeListingColumns();
     placeFlairs(scope || document); // (a subreddit's flair settings)
     patchTags(scope || document);
@@ -8049,6 +8117,12 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     // subVisits[sub]: when you last looked at its listing (unix s) — where this visit ends, so far
     if (tracked) putRecord("subVisits", subKey, Math.floor(nowMsNow() / 1000), 500);
     params.lastVisit = tracked ? since : 0;
+    // A visit to this listing (any listing; its sort tabs, its threads and Back again are one
+    // visit), for "Hide posts you've seen": posts seen before it started are hidden, ones seen
+    // during it stay — they don't vanish when you come Back from a post.
+    const seenKey = subKey ? "/r/" + subKey : (route.homeBase || "/").toLowerCase();
+    if (!inVisit("orrSeen", seenKey)) startVisit("orrSeen", seenKey, Math.floor(nowMsNow() / 1000));
+    seenCut = visitsOf("orrSeen")[seenKey] || 0;
     // Per-subreddit default sort/time for a bare /r/{sub}, when a visit starts. Not within
     // one: the "hot" tab's href is the same bare URL (it would bounce straight back to the
     // default), and Back/Forward gives you the page you left.
@@ -8371,6 +8445,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     // where the new load errors out and never reaches replaceBody.)
     teardownInfinite();
     teardownMores();
+    seenCut = 0; // (a listing sets its own: see loadListing)
+    if (seenObs) { seenObs.disconnect(); seenTimers.forEach((t) => clearTimeout(t)); seenTimers.clear(); } // (the old page's posts)
     if (autoplayObserver) { autoplayObserver.disconnect(); autoplayObserver = null; }
     prefetchSubLook(url.pathname); // (alongside the page's own fetch: see subLookReady)
     // Leaving comments entirely (not just re-sorting) — a later return to the
@@ -10336,6 +10412,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     expandImagesOn = prefs.expandImages === true;
     autoplayOn = prefs.autoplayMedia === true;
     hideReadOn = prefs.hideRead === true;
+    hideSeenOn = prefs.hideSeen === true;
     autoCollapseBotsOn = prefs.autoCollapseBots === true;
     foldReadCommentsOn = prefs.foldReadComments === true;
     keepReadOn = prefs.keepReadData === true;
@@ -10424,20 +10501,22 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       if (changes.keepReadData) keepReadOn = changes.keepReadData.newValue === true; // where new read records go
       if (changes.keepReadData || changes.orrReadsMoved) rereadReadRecords(); // switched, or the Options page moved/cleared them
       // New issue-#6 toggles: apply live where cheap (a reload also works).
-      if (active && (changes.autoplayMedia || changes.hideRead || changes.autoCollapseBots ||
+      if (active && (changes.autoplayMedia || changes.hideRead || changes.hideSeen || changes.autoCollapseBots ||
                      changes.compactView || changes.nightAuto || changes.highContrast || changes.dyslexiaFont ||
                      changes.fixedThumbnails || changes.expandImages || changes.foldReadComments || changes.trackRecentSubs ||
                      changes.subredditStyle)) {
         ORR.getPrefs().then((p) => {
           autoplayOn = p.autoplayMedia === true;
           hideReadOn = p.hideRead === true;
+          hideSeenOn = p.hideSeen === true;
           autoCollapseBotsOn = p.autoCollapseBots === true;
           nightAutoOn = p.nightAuto === true;
           trackRecentSubsOn = p.trackRecentSubs !== false;
           applyBodyFlags(p); // includes fixedThumbnails
           applyNightSchedule();
           applyNight();
-          applyFilters(document); // hideRead / re-filter
+          applyFilters(document); // hideRead / hideSeen / re-filter
+          if (changes.hideSeen) watchSeen(document);
           if (changes.expandImages) { expandImagesOn = p.expandImages === true; expandImagesPass(); }
           if (changes.foldReadComments) { foldReadCommentsOn = p.foldReadComments === true; if (foldReadCommentsOn) applyReadFolding(); else unfoldReadComments(); }
           if (changes.trackRecentSubs) {

@@ -18,13 +18,13 @@
     autoplayMedia: false, hideRead: false, autoCollapseBots: false,
     compactView: false, nightAuto: false, highContrast: false, dyslexiaFont: false,
     videoLoop: false, hoverPreview: true, expandImages: false, fixedThumbnails: false,
-    foldReadComments: false, trackRecentSubs: true, subredditStyle: true, keepReadData: false,
+    foldReadComments: false, trackRecentSubs: true, subredditStyle: true, keepReadData: false, hideSeen: false,
   });
   const BOOL_PREFS = [
     "enabled", "infiniteScroll", "infiniteComments", "nightMode", "redirect", "videoMuted",
     "autoplayMedia", "hideRead", "autoCollapseBots",
     "compactView", "nightAuto", "highContrast", "dyslexiaFont", "videoLoop", "hoverPreview",
-    "expandImages", "fixedThumbnails", "foldReadComments", "trackRecentSubs", "subredditStyle", "keepReadData",
+    "expandImages", "fixedThumbnails", "foldReadComments", "trackRecentSubs", "subredditStyle", "keepReadData", "hideSeen",
   ];
 
   const SORTS_SUB = ["hot", "new", "rising", "controversial", "top"];
@@ -72,7 +72,7 @@
   async function getData() {
     const s = await areaGet(syncArea(), { filters: null, favoriteSubs: null });
     const l = await areaGet(api.storage.local, {
-      filters: null, favoriteSubs: null, userTags: null, threadVisits: null, visitedPosts: null, subVisits: null, collapsedComments: null,
+      filters: null, favoriteSubs: null, userTags: null, threadVisits: null, visitedPosts: null, subVisits: null, seenPosts: null, collapsedComments: null,
       commentSorts: null, recentSubs: null, subPrefs: null, keyBindings: null, ui: null, userVotes: null,
     });
     return {
@@ -82,6 +82,7 @@
       threadVisits: l.threadVisits || {},
       visitedPosts: l.visitedPosts || {},
       subVisits: l.subVisits || {},     // sub(lowercase) -> when its listing was last shown (unix s)
+      seenPosts: l.seenPosts || {},     // t3 -> when it was first on screen in a listing (unix s): "Hide posts you've seen"
       collapsedComments: l.collapsedComments || {},
       commentSorts: l.commentSorts || {},
       recentSubs: l.recentSubs || [],
