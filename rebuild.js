@@ -26,10 +26,9 @@
       .replace(/"/g, "&quot;");
   }
 
-  // Relative age like old reddit ("5 hours ago"), from a unix seconds timestamp.
-  function formatAge(createdUtc, nowMs) {
-    const now = nowMs == null ? Date.now() : nowMs;
-    let s = Math.max(0, Math.floor(now / 1000 - createdUtc));
+  // A stretch of time like old reddit says it ("5 hours"), from a number of seconds.
+  function durationText(secs) {
+    const s = Math.max(0, Math.floor(secs));
     const units = [
       ["year", 31536000],
       ["month", 2592000],
@@ -38,13 +37,18 @@
       ["minute", 60],
       ["second", 1],
     ];
-    for (const [name, secs] of units) {
-      if (s >= secs || name === "second") {
-        const n = Math.floor(s / secs);
-        return `${n} ${name}${n === 1 ? "" : "s"} ago`;
+    for (const [name, len] of units) {
+      if (s >= len || name === "second") {
+        const n = Math.floor(s / len);
+        return `${n} ${name}${n === 1 ? "" : "s"}`;
       }
     }
-    return "just now";
+    return "0 seconds";
+  }
+  // Relative age like old reddit ("5 hours ago"), from a unix seconds timestamp.
+  function formatAge(createdUtc, nowMs) {
+    const now = nowMs == null ? Date.now() : nowMs;
+    return durationText(now / 1000 - createdUtc) + " ago";
   }
 
   // The exact time, in the reader's own time zone, for a "N hours ago" tooltip — old
@@ -66,6 +70,16 @@
   function timeHtml(createdUtc, nowMs) {
     const iso = new Date((createdUtc || 0) * 1000).toISOString();
     return `<time datetime="${esc(iso)}" title="${esc(exactTime(createdUtc))}">${esc(formatAge(createdUtc, nowMs))}</time>`;
+  }
+  // Old reddit's "*" right after the time of a post or comment that was edited, "last edited
+  // N ago" on hover (`edited`: unix seconds, or false/absent when it never was).
+  function editedHtml(edited, nowMs) {
+    if (!(typeof edited === "number" && edited > 0)) return "";
+    return `<time class="edited-timestamp" title="last edited ${esc(formatAge(edited, nowMs))}" datetime="${esc(new Date(edited * 1000).toISOString())}">*</time>`;
+  }
+  // Old reddit's cake on a name on its cake day (the account's birthday).
+  function cakeDayHtml(d) {
+    return d && d.author_cakeday ? '<span class="userattrs"><span class="cakeday" title="today is their cake day">cake day</span></span>' : "";
   }
 
   function thumbnailHtml(d, permalink) {
@@ -206,9 +220,41 @@
   // Old reddit's self-text box: .usertext > .usertext-body > .md (".link .usertext .md"
   // gives it its padding). Reddit's own selftext_html — and ours — already comes
   // wrapped in a .md div, so don't nest a second one.
-  function selfTextBox(html, extraClass) {
-    const md = /^\s*(?:<!--[\s\S]*?-->\s*)*<div class="md">/.test(html) ? html : `<div class="md">${html}</div>`;
-    return `<div class="expando-container${extraClass ? " " + extraClass : ""}"><div class="usertext"><div class="usertext-body">${md}</div></div></div>`;
+  function selfTextBox(html, extraClass, after) {
+    const md = after && !html ? "" : /^\s*(?:<!--[\s\S]*?-->\s*)*<div class="md">/.test(html) ? html : `<div class="md">${html}</div>`;
+    return `<div class="expando-container${extraClass ? " " + extraClass : ""}"><div class="usertext"><div class="usertext-body">${md}${after || ""}</div></div></div>`;
+  }
+
+  // A poll (poll_data): its choices — with each one's votes and share where Reddit sends them
+  // (once voting has closed, or to someone who voted) — the total, and when voting closes.
+  // Voting itself happens on Reddit: the link opens the post there.
+  function pollHtml(d) {
+    const p = d && d.poll_data;
+    if (!p || !Array.isArray(p.options) || !p.options.length) return "";
+    const counts = p.options.every((o) => typeof o.vote_count === "number");
+    const total = typeof p.total_vote_count === "number" ? p.total_vote_count
+      : counts ? p.options.reduce((n, o) => n + o.vote_count, 0) : null;
+    const lis = p.options.map((o) => {
+      const mine = p.user_selection != null && String(p.user_selection) === String(o.id);
+      const share = counts && total ? (o.vote_count / total) * 100 : 0;
+      return `<li class="orr-poll-option${mine ? " orr-poll-mine" : ""}">` +
+        (counts ? `<span class="orr-poll-bar" style="width:${share.toFixed(1)}%"></span>` : "") +
+        `<span class="orr-poll-text">${esc(o.text)}</span>` +
+        (mine ? ' <span class="orr-poll-you">your vote</span>' : "") +
+        (counts ? ` <span class="orr-poll-count">${esc(o.vote_count.toLocaleString("en-US"))} (${Math.round(share)}%)</span>` : "") +
+        `</li>`;
+    }).join("");
+    const now = Date.now();
+    const end = +p.voting_end_timestamp || 0;
+    const open = !p.orr_closed && (!end || end > now);
+    const href = String(d.permalink || "").replace(/\/+$/, "") + "/#orr-native";
+    const bits = [
+      total != null ? `${esc(total.toLocaleString("en-US"))} vote${total === 1 ? "" : "s"}` : "",
+      !end ? (open ? "" : "voting closed") : open ? `voting closes in ${durationText((end - now) / 1000)}` : `voting closed ${durationText((now - end) / 1000)} ago`,
+      open && p.user_selection == null ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">vote on Reddit &#8599;</a>` : "",
+    ].filter(Boolean);
+    return `<div class="orr-poll"><div class="orr-poll-title">poll</div><ul class="orr-poll-options">${lis}</ul>` +
+      `<div class="orr-poll-meta">${bits.join(' <span class="separator">&middot;</span> ')}</div></div>`;
   }
 
   // A gallery picture's caption and the link its poster can attach to it (gallery_data
@@ -286,6 +332,8 @@
       return { type: "selftext", html: note };
     }
     if (d.is_self) {
+      const poll = pollHtml(d);
+      if (poll) return { type: "selftext", html: selfTextBox(d.selftext_html || "", "", poll) };
       return d.selftext_html
         ? { type: "selftext", html: selfTextBox(d.selftext_html) }
         : null;
@@ -399,6 +447,13 @@
     const s = c.trim();
     return /^#[0-9a-f]{3,8}$/i.test(s) || /^[a-z]+$/i.test(s) ? s : "";
   }
+  // A flair's css class (author_flair_css_class / link_flair_css_class) as old reddit's classes —
+  // "flair-<class>", "linkflair-<class>" — that a subreddit's own stylesheet styles (team logos,
+  // image flairs). Only plain class names get through.
+  function flairCssClasses(prefix, css) {
+    return String(css || "").split(/\s+/).filter((c) => /^[A-Za-z0-9_-]{1,64}$/.test(c)).map((c) => ` ${prefix}-${c}`).join("");
+  }
+
   // Render a Reddit flair (link or author) the way old reddit did: its richtext
   // parts — text plus emoji images — carrying the flair's own background/text
   // colours. Falls back to the plain *_flair_text. "" when there's nothing to show.
@@ -418,7 +473,8 @@
       inner = esc(text);
       hasContent = true;
     }
-    if (!hasContent) return "";
+    // (an image flair a subreddit's stylesheet draws from its css class can have no text at all)
+    if (!hasContent) return / flair-/.test(cls) ? ` <span class="${cls}"></span>` : "";
     const bg = safeFlairColor(bgColor);
     const style = bg ? ` style="background:${bg};border-color:${bg};color:${textColor === "light" ? "#fff" : "#000"}"` : "";
     const title = text || (Array.isArray(richtext) ? richtext.map((x) => (x && (x.e === "emoji" ? x.a : x.t)) || "").join("") : "");
@@ -520,13 +576,14 @@
     const blur = d.over_18 ? " orr-nsfw" : d.spoiler && !opts.expandText ? " orr-spoiler" : "";
     const expando = exp ? `<div class="expando${blur}"${opts.expandoButton ? ' style="display:none"' : ""}>${exp.html}</div>` : "";
     const flairText = d.link_flair_text || (Array.isArray(d.link_flair_richtext) ? d.link_flair_richtext.map((x) => x.t || "").join("") : "");
+    const linkFlairCss = flairCssClasses("linkflair", d.link_flair_css_class);
     const flairHtml = flairSpan("linkflairlabel orr-linkflair", d.link_flair_text, d.link_flair_richtext, d.link_flair_background_color, d.link_flair_text_color);
     const spoilerTag = d.spoiler ? ` <span class="linkflairlabel" style="background:#000;color:#fff">spoiler</span>` : "";
     const nsfwTag = d.over_18 ? ` <span class="linkflairlabel" style="background:#c00;color:#fff">NSFW</span>` : "";
     const vs = voteState(d);
 
     return (
-      `<div class="thing id-${esc(d.name)} ${oddeven} ${nsfw}${d.stickied ? " stickied" : ""} link" id="thing_${esc(d.name)}"` +
+      `<div class="thing id-${esc(d.name)} ${oddeven} ${nsfw}${d.stickied ? " stickied" : ""}${linkFlairCss ? " linkflair" + linkFlairCss : ""} link" id="thing_${esc(d.name)}"` +
       ` data-fullname="${esc(d.name)}" data-permalink="${esc(permalink)}" data-subreddit="${esc(d.subreddit)}"` +
       ` data-author="${esc(d.author)}" data-domain="${esc(d.domain)}" data-nsfw="${d.over_18 ? "true" : "false"}"` +
       ` data-flair="${esc(flairText)}" data-score="${esc(typeof d.score === "number" ? d.score : "")}" data-created="${esc(d.created_utc || 0)}"` +
@@ -548,10 +605,10 @@
       `</p>` +
       expBtn + // (old reddit's place: under the title, the tagline beside it)
       // (time/author can be unknown: a logged-out sticky comes from a highlight card that carries neither)
-      `<p class="tagline">${d.created_utc || d.author ? "submitted" : ""}` +
-      (d.created_utc ? " " + timeHtml(d.created_utc, opts.nowMs) : "") +
-      (d.author ? ` by ${authorHtml(d.author, d.distinguished, d.subreddit)}` : "") +
-      flairSpan("flair", d.author_flair_text, d.author_flair_richtext, d.author_flair_background_color, d.author_flair_text_color) +
+      `<p class="tagline">${d.is_original_content ? '<span class="oc-tag" title="original content">OC</span>' : ""}${d.created_utc || d.author ? "submitted" : ""}` +
+      (d.created_utc ? " " + timeHtml(d.created_utc, opts.nowMs) + editedHtml(d.edited, opts.nowMs) : "") +
+      (d.author ? ` by ${authorHtml(d.author, d.distinguished, d.subreddit)}${cakeDayHtml(d)}` : "") +
+      flairSpan("flair" + flairCssClasses("flair", d.author_flair_css_class), d.author_flair_text, d.author_flair_richtext, d.author_flair_background_color, d.author_flair_text_color) +
       toSub +
       (d.stickied ? `${d.created_utc || d.author || toSub ? " - " : ""}<span class="stickied-tagline" title="selected by this subreddit's moderators">announcement</span>` : "") +
       (d.locked ? ` <span class="orr-locked" title="comments are locked">&#128274; locked</span>` : "") +
@@ -1238,11 +1295,20 @@
 
   const COMMENT_SORTS = ["best", "top", "new", "controversial", "old", "qa"];
 
-  function commentSortMenuHtml(permalink, currentSort) {
-    const cur = currentSort || "best";
+  // The thread's suggested sort (suggested_sort: Reddit's names) as one of COMMENT_SORTS, or "".
+  function suggestedSortOf(post) {
+    const s = String((post && post.suggested_sort) || "").toLowerCase();
+    const name = s === "confidence" ? "best" : s;
+    return COMMENT_SORTS.indexOf(name) >= 0 ? name : "";
+  }
+  // `suggested`: no sort was asked for, and the thread's moderators picked this one — the
+  // comments come in that order, so it's the one marked, "(suggested)" like old reddit.
+  function commentSortMenuHtml(permalink, currentSort, suggested) {
+    const cur = currentSort || suggested || "best";
     const links = COMMENT_SORTS.map((s) => {
       const sel = s === cur;
-      return `<a href="${esc(permalink)}?sort=${s}"${sel ? ' style="font-weight:bold;text-decoration:underline"' : ""}>${s}</a>`;
+      return `<a href="${esc(permalink)}?sort=${s}"${sel ? ' style="font-weight:bold;text-decoration:underline"' : ""}>${s}</a>` +
+        (sel && !currentSort && suggested ? ' <span class="orr-suggested-sort">(suggested)</span>' : "");
     }).join(' <span class="separator">&middot;</span> ');
     // "collapse all" folds every top-level comment to one line (issue #33; also the [ key);
     // it turns into "expand all" when they're all folded. Hidden while there are no comments.
@@ -1292,17 +1358,22 @@
     const vs = voteState(d);
     const nKids = countReplies(d.replies); // shown only while collapsed (CSS)
     const numChildren = nKids ? ` <span class="numchildren">(${nKids} ${nKids === 1 ? "child" : "children"})</span>` : "";
+    // Folded from the start where Reddit says so (a moderator's sticky set to collapse, a score
+    // below the threshold…), like old reddit; its [+] opens it. (Not a deleted comment: Reddit
+    // folds those too, and the replies under one are what's left to read.)
+    const folded = !!d.collapsed && d.author !== "[deleted]" && d.collapsed_reason_code !== "DELETED";
     return (
-      `<div class="thing comment${d.stickied ? " stickied" : ""} id-${esc(d.name)}" id="thing_${esc(d.name)}" data-fullname="${esc(d.name)}" data-author="${esc(d.author)}" data-created="${esc(d.created_utc || 0)}"` +
+      `<div class="thing comment${d.stickied ? " stickied" : ""}${folded ? " collapsed" : ""} id-${esc(d.name)}" id="thing_${esc(d.name)}" data-fullname="${esc(d.name)}" data-author="${esc(d.author)}" data-created="${esc(d.created_utc || 0)}"` +
       ` data-subreddit="${esc(d.subreddit || "")}"${d.score_hidden ? "" : ` data-score="${esc(d.score)}"`}${accountDataAttrs(d)}>` +
       `<span class="rank"></span>` +
       midcolHtml(d, "") +
       `<div class="entry ${vs}">` +
-      `<p class="tagline"><a href="javascript:void(0)" class="expand" role="button" aria-expanded="true" aria-label="collapse">[&ndash;]</a> ` +
-      authorHtml(d.author, d.distinguished, d.subreddit) +
-      flairSpan("flair", d.author_flair_text, d.author_flair_richtext, d.author_flair_background_color, d.author_flair_text_color) +
+      `<p class="tagline"><a href="javascript:void(0)" class="expand" role="button" ` +
+      (folded ? `aria-expanded="false" aria-label="expand comment">[+]</a> ` : `aria-expanded="true" aria-label="collapse">[&ndash;]</a> `) +
+      authorHtml(d.author, d.distinguished, d.subreddit) + cakeDayHtml(d) +
+      flairSpan("flair" + flairCssClasses("flair", d.author_flair_css_class), d.author_flair_text, d.author_flair_richtext, d.author_flair_background_color, d.author_flair_text_color) +
       ` <span class="score ${vs}">${pts}</span> ` +
-      `${timeHtml(d.created_utc, opts.nowMs)}` +
+      `${timeHtml(d.created_utc, opts.nowMs)}${editedHtml(d.edited, opts.nowMs)}` +
       // pinned to the top by the subreddit's moderators (old reddit's CSS puts "- " before it)
       (d.stickied ? ` <span class="stickied-tagline" title="selected by this subreddit's moderators">stickied comment</span>` : "") +
       `${numChildren}</p>` +
@@ -1322,6 +1393,23 @@
         return "";
       })
       .join("");
+  }
+
+  // Old reddit's box beside a thread: the day it was posted, its points and how many of the
+  // votes were up, and its short link.
+  function linkInfoHtml(post) {
+    const t = post.created_utc;
+    const day = t ? new Date(t * 1000) : null;
+    const date = day && !isNaN(day.getTime())
+      ? `<div class="date"><span>this post was submitted on </span><time datetime="${esc(day.toISOString())}" title="${esc(exactTime(t))}">` +
+        `${day.getDate()} ${MONTH_NAMES[day.getMonth()]} ${day.getFullYear()}</time></div>` : "";
+    const hidden = post.score_hidden || post.hide_score || typeof post.score !== "number";
+    const ratio = typeof post.upvote_ratio === "number" ? ` (${Math.round(post.upvote_ratio * 100)}% upvoted)` : "";
+    const score = hidden ? "" : `<div class="score"><span class="number">${esc(post.score.toLocaleString("en-US"))}</span> ` +
+      `<span class="word">point${post.score === 1 ? "" : "s"}</span>${ratio}</div>`;
+    const id = /^[a-z0-9]+$/i.test(post.id || "") ? post.id : "";
+    const short = id ? `<div class="shortlink">shortlink: <input type="text" value="https://redd.it/${esc(id)}" readonly id="shortlink-text" aria-label="short link to this post"></div>` : "";
+    return date || score || short ? `<div class="spacer"><div class="linkinfo">${date}${score}${short}</div></div>` : "";
   }
 
   // Build the full old-reddit comments page from the [post, comments] JSON array.
@@ -1347,12 +1435,15 @@
         me: opts.me,
         route: { scope: "sub", sub },
       }) +
-      `<div class="side" role="complementary">${sideSearchHtml({ scope: "sub", sub })}</div>` +
+      `<div class="side" role="complementary">${sideSearchHtml({ scope: "sub", sub })}${post ? linkInfoHtml(post) : ""}</div>` +
       `<a name="content"></a>` +
       `<div class="content" role="main">` +
       `<div id="siteTable" class="sitetable">${postHtml}</div>` +
       `<div class="commentarea${closed ? " orr-noreply" : ""}">` +
-      commentSortMenuHtml(permalink, opts.sort) +
+      commentSortMenuHtml(permalink, opts.sort, suggestedSortOf(post)) +
+      (post && post.contest_mode
+        ? `<div class="infobar orr-contest-mode">this thread is in contest mode: its comments come in random order, and their scores are hidden.</div>`
+        : "") +
       // logged in: old reddit's comment box (filled in by the runtime), or why there isn't one
       (closed
         ? `<div class="orr-li-only orr-closed-note">${post.archived
@@ -1422,8 +1513,8 @@
       ` data-author="${esc(d.author)}" data-subreddit="${esc(sub)}"${d.score_hidden ? "" : ` data-score="${esc(d.score)}"`}${accountDataAttrs(d)}>` +
       midcolHtml(d, `<div class="score ${vs}">${esc(d.score)}</div>`) +
       `<div class="entry ${vs}">` +
-      `<p class="tagline"><a href="/user/${esc(d.author)}" class="author">${esc(d.author)}</a> ` +
-      `<span class="score ${vs}">${pts}</span> ${timeHtml(d.created_utc, opts.nowMs)} ` +
+      `<p class="tagline">${authorHtml(d.author, d.distinguished, sub)} ` +
+      `<span class="score ${vs}">${pts}</span> ${timeHtml(d.created_utc, opts.nowMs)}${editedHtml(d.edited, opts.nowMs)} ` +
       `on <a href="${esc(linkPermalink)}" class="bylink">${esc(d.link_title || "a post")}</a> ` +
       `in <a href="/r/${esc(sub)}/" class="subreddit">r/${esc(sub)}</a></p>` +
       `<div class="usertext-body">${bodyHtml}</div>` +
@@ -1726,7 +1817,7 @@
   globalThis.ORR_REBUILD = {
     inlineImages, addDownloadButtons, nameKey, esc, formatAge, exactTime, thumbnailHtml, isImageUrl, postExpando, buildItem, tabmenuHtml, navButtonsHtml, timeMenuHtml, buildBody,
     bucketForDays, bucketForHours, daysSince, hoursSince, shareLinkFor, buildSharePanel, postType, foldReadSubtrees,
-    formatNumber, scoreText, thumbZoomSrc, oldSubFromHtml, buildOldSidebar, buildSidebar, commentSortMenuHtml, childrenOf, buildMore, buildComment, buildCommentTree, buildCommentsBody,
+    formatNumber, scoreText, thumbZoomSrc, oldSubFromHtml, buildOldSidebar, buildSidebar, commentSortMenuHtml, suggestedSortOf, linkInfoHtml, pollHtml, editedHtml, durationText, childrenOf, buildMore, buildComment, buildCommentTree, buildCommentsBody,
     userTabmenuHtml, buildUserComment, buildUserPage, buildUserSidebar,
     meIdentity, userbarLoggedIn, userbarLoggedOut, srBarHtml, searchFormHtml, sideSearchHtml, buildHeader,
     searchJsonUrl, searchHref, buildSearchPage, buildWikiPage,
@@ -2463,6 +2554,16 @@
   const ENHANCE_CSS = `
 .usertext-body .md img, .usertext-body .md video { max-width:100%; height:auto; }
 .orr-locked { color:#888; }
+.orr-poll { margin:6px 0 4px; max-width:500px; font-size:small; }
+.orr-poll-title { font-weight:bold; color:#555; margin-bottom:3px; }
+.orr-poll-options { list-style:none; margin:0; padding:0; }
+.orr-poll-option { position:relative; margin:2px 0; padding:3px 6px; border:1px solid #d6d6d6; border-radius:3px; background:#fafafa; overflow:hidden; }
+.orr-poll-bar { position:absolute; left:0; top:0; bottom:0; background:#cee3f8; }
+.orr-poll-text, .orr-poll-count, .orr-poll-you { position:relative; }
+.orr-poll-count { float:right; color:#555; }
+.orr-poll-mine { border-color:#5f99cf; }
+.orr-poll-you { color:#369; font-size:x-small; }
+.orr-poll-meta { color:#888; margin-top:3px; }
 /* Reddit's scripts add Google's reCAPTCHA badge for logged-out visitors; on the rebuilt page it just covers our corner buttons */
 html.orr-rebuilt .grecaptcha-badge { visibility:hidden !important; }
 /* …and Google's "Sign in to Reddit with Google" prompt (One Tap): never on old reddit, and
@@ -2931,6 +3032,10 @@ html.orr-night .commentarea.orr-foldread .thing.comment.orr-clamped:not(.orr-rea
   background:linear-gradient(rgba(26,26,27,0), #1a1a1b 65%) !important; color:#6ca6e0; }
 html.orr-night .side .spacer > *, html.orr-night .titlebox, html.orr-night .sidecontentbox {
   background:#242526 !important; border-color:#343536 !important; color:#d7dadc !important; }
+html.orr-night .orr-poll-option { background:#242526 !important; border-color:#343536 !important; }
+html.orr-night .orr-poll-bar { background:#2a3f55 !important; }
+html.orr-night .orr-poll-title, html.orr-night .orr-poll-count { color:#d7dadc !important; }
+html.orr-night .linkinfo .shortlink input { background:#111 !important; color:#d7dadc !important; border-color:#474748 !important; }
 html.orr-night #search input[type=text] { background:#111 !important; color:#d7dadc !important; border-color:#474748 !important; }
 html.orr-night #header { background:#20303f !important; border-color:#14202b !important; }
 html.orr-night .tabmenu li a, html.orr-night #header-bottom-right, html.orr-night #header-bottom-right a { color:#d7dadc !important; }
@@ -6861,7 +6966,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     // that's a self.<sub> domain / links to itself — new Reddit has more types than
     // old reddit's link-vs-self split. (A video post linking to itself is still a video: its
     // text would have hidden the video.)
-    const isSelf = type === "text" || type === "multi_media" || /^self\./i.test(g("domain")) ||
+    const isSelf = type === "text" || type === "multi_media" || type === "poll" || /^self\./i.test(g("domain")) ||
       (!!href && type !== "video" && absUrl(href).replace(/\/+$/, "") === absUrl(permalink).replace(/\/+$/, ""));
     const d = {
       name: fullname, id: fullname.slice(3), permalink,
@@ -6875,6 +6980,34 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       is_self: isSelf,
       url: absUrl(href || permalink),
     };
+    const ratio = parseFloat(g("upvote-ratio")); // (a fraction: "0.9164989939637826")
+    if (ratio >= 0 && ratio <= 1) d.upvote_ratio = ratio;
+    // A poll: <shreddit-post-poll> (seen 2026-12-16, in feeds and on thread pages). Open:
+    // "Closes <faceplate-timeago ts> • <faceplate-number number> total votes", its choices as radio
+    // inputs, no counts. Closed: "Poll closed <faceplate-number> votes", then each choice's text
+    // over a bar and its own <faceplate-number>.
+    const poll = el.querySelector("shreddit-post-poll");
+    if (poll) {
+      const nums = Array.from(poll.querySelectorAll("faceplate-number[number]"));
+      const count = (n) => parseInt(n.getAttribute("number"), 10) || 0;
+      const radios = poll.querySelectorAll("faceplate-radio-input[name='poll']");
+      const options = radios.length
+        ? Array.from(radios, (o) => ({ id: o.getAttribute("value") || "", text: o.textContent.replace(/\s+/g, " ").trim() }))
+        : nums.slice(1).map((n) => {
+          let opt = n.parentElement; // up to the choice's own box: the nearest one with its text
+          while (opt && opt !== poll && !opt.textContent.trim()) opt = opt.parentElement;
+          return opt && opt !== poll ? { id: "", text: opt.textContent.replace(/\s+/g, " ").trim(), vote_count: count(n) } : null;
+        });
+      const ends = poll.querySelector("faceplate-timeago[ts]");
+      if (options.length && options.every((o) => o && o.text)) {
+        d.poll_data = {
+          options,
+          total_vote_count: nums.length ? count(nums[0]) : null,
+          voting_end_timestamp: ends ? isoToUtc(ends.getAttribute("ts")) * 1000 || null : null,
+        };
+        if (!radios.length) d.poll_data.orr_closed = true;
+      }
+    }
     if (el.hasAttribute("is-author-deleted") || !d.author) d.author = "[deleted]";
     if (type === "crosspost") {
       const xm = /\/comments\/([a-z0-9]+)/i.exec(href);
@@ -7408,13 +7541,28 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       if (!id || nodes.has(id)) return;
       const anc = el.parentElement && el.parentElement.closest("shreddit-comment");
       const parentId = el.getAttribute("parentid") || (anc && anc.getAttribute("thingid")) || linkId;
-      let body = null;
-      el.querySelectorAll("[slot='comment']").forEach((b) => { if (!body && b.closest("shreddit-comment") === el) body = b; });
-      // Pinned by the subreddit's moderators: <shreddit-comment-badges stickied> (seen 2026-12-16;
-      // not always marked as a moderator's too, which is is-mod-distinguished on the comment).
-      let badges = null;
-      el.querySelectorAll("shreddit-comment-badges").forEach((b) => { if (!badges && b.closest("shreddit-comment") === el) badges = b; });
+      // (this comment's own parts, not its replies')
+      const own = (sel) => Array.prototype.find.call(el.querySelectorAll(sel), (n) => n.closest("shreddit-comment") === el) || null;
+      const body = own("[slot='comment']");
+      // Pinned by the subreddit's moderators: <shreddit-comment-badges stickied> (seen 2026-12-16).
+      // A moderator's (or admin's) comment: distinguished-as="MODERATOR" there, and sometimes
+      // is-mod-distinguished on the comment as well.
+      const badges = own("shreddit-comment-badges");
       const stickied = !!badges && badges.hasAttribute("stickied");
+      const dAs = String((badges && badges.getAttribute("distinguished-as")) || "").toLowerCase();
+      const distinguished = dAs === "admin" || dAs === "moderator" ? dAs : el.hasAttribute("is-mod-distinguished") ? "moderator" : null;
+      // A subreddit that hides new comments' scores sends them as "1": is-score-hidden says so.
+      const row = own("shreddit-comment-action-row");
+      // Edited: "• Edited <faceplate-timeago ts>" in the comment's own line, beside its time
+      // (which sits in faceplate-tracker[noun=comment_time]); the cake on its author's cake day.
+      const meta = own("[slot='commentMeta']");
+      let edited = 0, cake = false;
+      if (meta) {
+        meta.querySelectorAll("faceplate-timeago[ts]").forEach((t) => {
+          if (!edited && !t.closest("faceplate-tracker[noun='comment_time']") && /\bedited\b/i.test((t.parentElement || t).textContent)) edited = isoToUtc(t.getAttribute("ts"));
+        });
+        cake = !!meta.querySelector("img[src*='cake-day']");
+      }
       const deleted = el.hasAttribute("is-comment-deleted") || el.getAttribute("author") === "[deleted]";
       const html = body ? cleanMd(body) : "";
       const node = {
@@ -7422,12 +7570,14 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         data: {
           name: id, id: id.slice(3), parent_id: parentId, link_id: linkId,
           author: el.getAttribute("author") || "[deleted]",
-          score: intAttr(el, "score"), score_hidden: !el.hasAttribute("score"),
+          score: intAttr(el, "score"), score_hidden: !el.hasAttribute("score") || (!!row && row.hasAttribute("is-score-hidden")),
           created_utc: isoToUtc(el.getAttribute("created")),
           permalink: el.getAttribute("permalink") || "",
           body_html: html ? `<div class="md">${html}</div>` : deleted ? '<div class="md"><p>[deleted]</p></div>' : "",
           subreddit: (/^\/r\/([A-Za-z0-9_]+)\//.exec(el.getAttribute("permalink") || "") || [])[1] || "",
-          stickied, distinguished: el.hasAttribute("is-mod-distinguished") ? "moderator" : null,
+          stickied, distinguished,
+          edited: edited || false, author_cakeday: cake || undefined,
+          collapsed: el.hasAttribute("collapsed"),
           replies: { data: { children: [] } },
         },
       };
@@ -7480,6 +7630,12 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       err.status = 403;
       throw err;
     }
+    // No sort asked for: the comments come in the thread's own order, which the moderators may
+    // have picked (an AMA's "Q&A"): <shreddit-comment-tree-stats sort="QA">. CONFIDENCE is
+    // Reddit's usual "best", not a pick.
+    const stats = !s && doc.querySelector("shreddit-comment-tree-stats[sort]");
+    const treeSort = stats ? stats.getAttribute("sort").toLowerCase() : "";
+    if (treeSort && treeSort !== "confidence") post.suggested_sort = treeSort;
     let tree = commentsFromHtml(doc, post.name);
     if (commentId) {
       // A single comment's permalink: the page carries the whole thread, but old
@@ -10207,6 +10363,11 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
           const ex = tl.thing.querySelector(":scope > .entry .expand");
           if (ex) toggleCollapse(ex);
           showThreadLine(null);
+          return;
+        }
+        // The short link beside a thread: a click picks all of it, ready to copy (old reddit's).
+        if (e.target.id === "shortlink-text" && e.target.select) {
+          e.target.select();
           return;
         }
         // "collapse all" / "expand all" next to the comment sort.

@@ -281,8 +281,15 @@ attributes) and maps it onto the JSON shape the renderer expects.
   tabs + karma sidebar); `/search` renders results with sort/time filters. Every
   page carries the real old-Reddit **header** (username, karma, mail badge, the
   subreddit bar — from `/api/me.json`) and old Reddit's **search box** at the top of
-  the sidebar, right where it belongs. Modtools, wiki, and settings still fall
-  through to normal Reddit.
+  the sidebar, right where it belongs. A thread also gets old reddit's box beside it
+  (the day it was posted, its points and how many votes were up, its `redd.it`
+  short link) and its suggested sort marked ("qa (suggested)" on an AMA); a poll
+  shows its choices, the votes and when voting closes, with the results once it has
+  closed (voting itself is on Reddit). Comments and posts carry old reddit's marks:
+  a moderator's green name and [M] (an admin's [A]), "stickied comment", OC, a `*`
+  after the time when edited, the cake on a cake day, "score hidden" where the
+  subreddit hides new scores, and folded where Reddit folds them. Modtools, wiki,
+  and settings still fall through to normal Reddit.
 - **Fragile & unsupported.** The cookie `.json` path has no SLA; Reddit could close
   it. Media embeds/galleries, awards, and live updates aren't reproduced. Treat
   this as a proof-of-concept.
