@@ -690,6 +690,39 @@ check("a mod's announcement is just its text (no \"Moderator Announcement  Read 
   modc.length === 2 && modc.every((h) => !/Moderator Announcement|Read More|href="#"/.test(h)) &&
   /^<div class="md"> ?<p>Hello, Thank you for contributing\.<\/p><ul><li><p>Please ensure that your chart is not <a href="https:\/\/www\.reddit\.com\/r\/x\/comments\/1n3ka17\/">banned<\/a>\.<\/p><\/li><\/ul> ?<p><em>I am a bot\.<\/em><\/p> ?<\/div>$/.test(modc[0]) &&
   /<p>Plain note\.<\/p>/.test(modc[1]), JSON.stringify(modc));
+// A stickied (pinned) comment shows old reddit's green "stickied comment" after its time; a
+// moderator's (or admin's) comment, the green name and [M] (red, [A]). Logged out, Reddit marks the
+// first with <shreddit-comment-badges stickied> (r/aviation 1yll70e, 2026-12-16: pinned, but not
+// marked as a moderator's) and the second with is-mod-distinguished; logged in, the JSON says so.
+const sticky = await page.evaluate(() => {
+  const R = globalThis.ORR_REBUILD;
+  const html = `<shreddit-comment thingid="t1_pin" author="gavriellloken" score="1" created="2026-12-15T17:24:53.773000+0000" permalink="/r/aviation/comments/1yll70e/comment/pin/" depth="0">
+    <shreddit-comment-badges thing-id="t1_pin" stickied=""></shreddit-comment-badges><div class="md" slot="comment"><p>The seatbelts fastened flair has been turned on.</p></div>
+    <shreddit-comment thingid="t1_kid" author="someone" score="3" permalink="/r/aviation/comments/1yll70e/comment/kid/" depth="1" parentid="t1_pin">
+    <shreddit-comment-badges thing-id="t1_kid"></shreddit-comment-badges><div class="md" slot="comment"><p>ok</p></div></shreddit-comment></shreddit-comment>
+    <shreddit-comment thingid="t1_mod" author="aviation_mod" score="5" permalink="/r/aviation/comments/1yll70e/comment/mod/" depth="0" is-mod-distinguished="">
+    <shreddit-comment-badges thing-id="t1_mod" stickied=""></shreddit-comment-badges><div class="md" slot="comment"><p>Read the rules.</p></div></shreddit-comment>`;
+  const tree = R.commentsFromHtml(R.parseHtmlDoc(html), "t3_1yll70e");
+  const out = (d) => { const w = document.createElement("div"); w.innerHTML = R.buildComment(d, { linkId: "t3_x" }); const t = w.firstElementChild;
+    const tl = t.querySelector(":scope > .entry > .tagline");
+    return { stickied: t.classList.contains("stickied"), label: (tl.querySelector(".stickied-tagline") || {}).textContent || "", labelAfterTime: !!tl.querySelector("time + .stickied-tagline"),
+      author: tl.querySelector("a.author").className, mark: (tl.querySelector(".userattrs") || {}).textContent || "", markHref: (tl.querySelector(".userattrs a") || { getAttribute: () => "" }).getAttribute("href") }; };
+  const pin = tree[0], kid = pin && pin.data.replies.data.children[0], mod = tree[1];
+  const base = { name: "t1_j", author: "y", score: 5, created_utc: 1.7e9, body_html: "<div class=\"md\"><p>hi</p></div>", permalink: "/r/s/comments/a/t/j/", subreddit: "s" };
+  return { pin: pin && Object.assign({ data: { stickied: pin.data.stickied, distinguished: pin.data.distinguished, subreddit: pin.data.subreddit } }, out(pin.data)),
+    kid: kid && out(kid.data), mod: mod && out(mod.data),
+    jsonMod: out(Object.assign({}, base, { stickied: true, distinguished: "moderator" })), jsonAdmin: out(Object.assign({}, base, { distinguished: "admin" })), plain: out(base) };
+});
+check("a pinned comment (logged out: <shreddit-comment-badges stickied>) says \"stickied comment\" after its time",
+  sticky.pin && sticky.pin.data.stickied === true && sticky.pin.data.subreddit === "aviation" && sticky.pin.stickied && sticky.pin.label === "stickied comment" && sticky.pin.labelAfterTime &&
+  sticky.pin.author === "author may-blank" && sticky.pin.mark === "", JSON.stringify(sticky.pin));
+check("…its reply doesn't (its own badges aren't stickied)", sticky.kid && !sticky.kid.stickied && sticky.kid.label === "", JSON.stringify(sticky.kid));
+check("a moderator's comment (logged out: is-mod-distinguished) has the green name and [M], linked to the moderators",
+  sticky.mod && sticky.mod.stickied && /\bauthor moderator\b/.test(sticky.mod.author) && sticky.mod.mark === " [M]" && sticky.mod.markHref === "/r/aviation/about/moderators", JSON.stringify(sticky.mod));
+check("logged in (JSON): stickied + distinguished moderator → \"stickied comment\" and [M]; an admin's → [A]; a plain comment → neither",
+  sticky.jsonMod.stickied && sticky.jsonMod.label === "stickied comment" && sticky.jsonMod.mark === " [M]" && sticky.jsonMod.markHref === "/r/s/about/moderators" &&
+  /\bauthor admin\b/.test(sticky.jsonAdmin.author) && sticky.jsonAdmin.mark === " [A]" && !sticky.jsonAdmin.stickied &&
+  !sticky.plain.stickied && sticky.plain.label === "" && sticky.plain.mark === "" && sticky.plain.author === "author may-blank", JSON.stringify([sticky.jsonMod, sticky.jsonAdmin, sticky.plain]));
 console.log(fail ? `\n${fail} FAILED` : "\nALL PASS");
 await browser.close();
 process.exit(fail ? 1 : 0);
