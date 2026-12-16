@@ -426,8 +426,16 @@
   }
 
   // A deleted account renders as plain "[deleted]" (no /user/ link), like old reddit.
-  function authorHtml(a) {
-    return a === "[deleted]" ? "<span>[deleted]</span>" : `<a href="/user/${esc(a)}" class="author may-blank">${esc(a)}</a>`;
+  // distinguished: a comment or post its author marked as a moderator's or an admin's. Old reddit
+  // shows that name in green with [M] after it (an admin's in red, with [A]).
+  function authorHtml(a, distinguished, sub) {
+    if (a === "[deleted]") return "<span>[deleted]</span>";
+    const dk = distinguished === "moderator" || distinguished === "admin" ? distinguished : "";
+    if (!dk) return `<a href="/user/${esc(a)}" class="author may-blank">${esc(a)}</a>`;
+    const title = dk === "admin" ? "reddit admin, speaking officially" : sub ? `moderator of /r/${sub}, speaking officially` : "moderator, speaking officially";
+    const mark = dk === "moderator" && sub ? `<a class="moderator" title="${esc(title)}" href="/r/${esc(sub)}/about/moderators">M</a>`
+      : `<span class="${dk}" title="${esc(title)}">${dk === "admin" ? "A" : "M"}</span>`;
+    return `<a href="/user/${esc(a)}" class="author ${dk} may-blank" title="${esc(title)}">${esc(a)}</a><span class="userattrs"> [${mark}]</span>`;
   }
 
   // ---------- your account in the markup (testable) ---------------------
@@ -542,7 +550,7 @@
       // (time/author can be unknown: a logged-out sticky comes from a highlight card that carries neither)
       `<p class="tagline">${d.created_utc || d.author ? "submitted" : ""}` +
       (d.created_utc ? " " + timeHtml(d.created_utc, opts.nowMs) : "") +
-      (d.author ? ` by ${authorHtml(d.author)}` : "") +
+      (d.author ? ` by ${authorHtml(d.author, d.distinguished, d.subreddit)}` : "") +
       flairSpan("flair", d.author_flair_text, d.author_flair_richtext, d.author_flair_background_color, d.author_flair_text_color) +
       toSub +
       (d.stickied ? `${d.created_utc || d.author || toSub ? " - " : ""}<span class="stickied-tagline" title="selected by this subreddit's moderators">announcement</span>` : "") +
@@ -1285,16 +1293,19 @@
     const nKids = countReplies(d.replies); // shown only while collapsed (CSS)
     const numChildren = nKids ? ` <span class="numchildren">(${nKids} ${nKids === 1 ? "child" : "children"})</span>` : "";
     return (
-      `<div class="thing comment id-${esc(d.name)}" id="thing_${esc(d.name)}" data-fullname="${esc(d.name)}" data-author="${esc(d.author)}" data-created="${esc(d.created_utc || 0)}"` +
+      `<div class="thing comment${d.stickied ? " stickied" : ""} id-${esc(d.name)}" id="thing_${esc(d.name)}" data-fullname="${esc(d.name)}" data-author="${esc(d.author)}" data-created="${esc(d.created_utc || 0)}"` +
       ` data-subreddit="${esc(d.subreddit || "")}"${d.score_hidden ? "" : ` data-score="${esc(d.score)}"`}${accountDataAttrs(d)}>` +
       `<span class="rank"></span>` +
       midcolHtml(d, "") +
       `<div class="entry ${vs}">` +
       `<p class="tagline"><a href="javascript:void(0)" class="expand" role="button" aria-expanded="true" aria-label="collapse">[&ndash;]</a> ` +
-      authorHtml(d.author) +
+      authorHtml(d.author, d.distinguished, d.subreddit) +
       flairSpan("flair", d.author_flair_text, d.author_flair_richtext, d.author_flair_background_color, d.author_flair_text_color) +
       ` <span class="score ${vs}">${pts}</span> ` +
-      `${timeHtml(d.created_utc, opts.nowMs)}${numChildren}</p>` +
+      `${timeHtml(d.created_utc, opts.nowMs)}` +
+      // pinned to the top by the subreddit's moderators (old reddit's CSS puts "- " before it)
+      (d.stickied ? ` <span class="stickied-tagline" title="selected by this subreddit's moderators">stickied comment</span>` : "") +
+      `${numChildren}</p>` +
       `<div class="usertext-body">${bodyHtml}</div>` +
       `<ul class="flat-list buttons"><li class="first"><a href="${esc(d.permalink || "")}" class="bylink">permalink</a></li>${actionButtonsHtml(d, "comment")}</ul>` +
       `</div>` +
@@ -7399,6 +7410,11 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       const parentId = el.getAttribute("parentid") || (anc && anc.getAttribute("thingid")) || linkId;
       let body = null;
       el.querySelectorAll("[slot='comment']").forEach((b) => { if (!body && b.closest("shreddit-comment") === el) body = b; });
+      // Pinned by the subreddit's moderators: <shreddit-comment-badges stickied> (seen 2026-12-16;
+      // not always marked as a moderator's too, which is is-mod-distinguished on the comment).
+      let badges = null;
+      el.querySelectorAll("shreddit-comment-badges").forEach((b) => { if (!badges && b.closest("shreddit-comment") === el) badges = b; });
+      const stickied = !!badges && badges.hasAttribute("stickied");
       const deleted = el.hasAttribute("is-comment-deleted") || el.getAttribute("author") === "[deleted]";
       const html = body ? cleanMd(body) : "";
       const node = {
@@ -7410,6 +7426,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
           created_utc: isoToUtc(el.getAttribute("created")),
           permalink: el.getAttribute("permalink") || "",
           body_html: html ? `<div class="md">${html}</div>` : deleted ? '<div class="md"><p>[deleted]</p></div>' : "",
+          subreddit: (/^\/r\/([A-Za-z0-9_]+)\//.exec(el.getAttribute("permalink") || "") || [])[1] || "",
+          stickied, distinguished: el.hasAttribute("is-mod-distinguished") ? "moderator" : null,
           replies: { data: { children: [] } },
         },
       };
