@@ -662,7 +662,9 @@
   function buildReadPage(opts) {
     opts = opts || {};
     const inner =
-      buildHeader({ pageName: "read threads", pageHref: "/read/", me: opts.me, route: { scope: "read" } }) +
+      // (beside the name: how many threads are being checked, e.g. "175 threads read in the last 7 days")
+      buildHeader({ pageName: "read threads", pageHref: "/read/", me: opts.me, route: { scope: "read" },
+        tabmenu: `<span class="orr-read-count">${esc(opts.count || "")}</span>` }) +
       `<div class="side" role="complementary">${sideSearchHtml({ scope: "read" })}</div>` +
       `<a name="content"></a>` +
       `<div class="content" role="main">` +
@@ -2853,6 +2855,9 @@ html.orr-fixedthumbs .thing.link .thumbnail img { width:70px; height:70px; max-w
 .orr-read-status { position:fixed; left:50%; bottom:12px; transform:translateX(-50%); z-index:90; max-width:min(90vw,760px);
   padding:6px 12px; font-size:12px; color:#333; background:#f6f6f6; border:1px solid #ccc; border-radius:4px; box-shadow:0 2px 8px rgba(0,0,0,.2); }
 .orr-read-status:empty { display:none; }
+.orr-read-status a { font-weight:bold; white-space:nowrap; }
+.orr-read-count { margin-left:8px; font-size:12px; color:#888; vertical-align:middle; }
+.orr-read-count:empty { display:none; }
 .orr-read-status.orr-busy::before { content:""; display:inline-block; width:8px; height:8px; margin-right:7px; border-radius:50%;
   background:#ff8b60; vertical-align:middle; animation:orr-read-pulse 1s ease-in-out infinite alternate; }
 @keyframes orr-read-pulse { from { opacity:.25; } to { opacity:1; } }
@@ -3177,6 +3182,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (e.key === "Escape") {
       if (document.getElementById("orr-help")) { closeHelp(); e.preventDefault(); }
       else if (stopNewSearch()) e.preventDefault(); // "n" was loading more comments to find new ones
+      else if (stopReadChecks()) e.preventDefault(); // the "read" page was checking threads
       else hideHoverCard();
       return;
     }
@@ -7655,8 +7661,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   // comes first (~60 KB of a page that runs to ~1 MB with its comments), so read until it's
   // complete and stop. A short link (/comments/<id>/) gets a page that only redirects: follow
   // it once.
-  async function fetchPostOnly(pathname, followed) {
-    const res = await redditFetch(location.origin + pathname, { credentials: "include", headers: { Accept: HTML_ACCEPT } });
+  async function fetchPostOnly(pathname, followed, signal) { // (signal: aborts it, e.g. the "read" page's stop)
+    const res = await redditFetch(location.origin + pathname, { credentials: "include", headers: { Accept: HTML_ACCEPT }, signal });
     if (!res.ok) {
       const err = new Error("HTTP " + res.status);
       err.status = res.status;
@@ -7683,7 +7689,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const el = doc.querySelector("shreddit-post");
     if (!el && !followed) {
       const full = canonicalThreadPath(doc, pathname);
-      if (full) return fetchPostOnly(full, true);
+      if (full) return fetchPostOnly(full, true, signal);
     }
     const d = el && postFromShreddit(el);
     // a ~640px rendition for the peek, not the full-size original the expando uses
@@ -8683,6 +8689,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     seenCut = 0; // (a listing sets its own: see loadListing)
     if (seenObs) { seenObs.disconnect(); seenTimers.forEach((t) => clearTimeout(t)); seenTimers.clear(); } // (the old page's posts)
     if (autoplayObserver) { autoplayObserver.disconnect(); autoplayObserver = null; }
+    if (readAbort) { readAbort.abort(); readAbort = null; } // (the "read" page's check in flight)
     prefetchSubLook(url.pathname); // (alongside the page's own fetch: see subLookReady)
     // Leaving comments entirely (not just re-sorting) — a later return to the
     // same thread should count as a genuine fresh visit again.
@@ -8711,10 +8718,16 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   // per-minute limit rather than using it up. The rows come in as the checks do. Answers are
   // kept READ_CHECK_TTL (readChecks), so coming Back from a thread doesn't ask again; and a
   // thread read since then drops off, since its record now holds the new count.
+  // Logged out, the checks come READ_BATCH at a time ("check N more" for the next ones), and a
+  // batch stops early rather than run Reddit's minute low (sideLow): with a hundred threads or
+  // more, checking them all in one go spent the minute again and again, and the threads you
+  // opened meanwhile waited for it too (issue #43). Esc or "stop" ends a batch at once.
   const readChecks = new Map(); // t3 → { d: the post's data (null: deleted, removed or private), at }
-  const READ_CHECK_TTL = 5 * 60000;
+  const READ_CHECK_TTL = 30 * 60000;
   const READ_GAP = 900; // ms between logged-out checks (~1 a second, like infinite scroll's pages)
-  let readRun = 0; // the running check's generation: a new page (or a new run) ends the old one
+  const READ_BATCH = 20; // logged-out threads checked per batch (each one or two requests)
+  let readRun = 0; // the running batch's generation: a new page, batch or a stop ends the old one
+  let readAbort = null; // aborts the running batch's request in flight (stopReadChecks)
   function readCandidates() {
     const since = Math.floor(Date.now() / 1000) - READ_DAYS * 86400;
     return Object.entries(dataCache.threadVisits || {})
@@ -8734,25 +8747,21 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const got = new Map((((j && j.data) || {}).children || []).filter((c) => c.kind === "t3" && c.data).map((c) => [c.data.name, c.data]));
     t3s.forEach((t3) => readChecks.set(t3, { d: got.get(t3) || null, at: Date.now() }));
   }
-  // Logged out: one thread's post from its page. Returns false if it couldn't be checked.
-  async function checkThreadPage(t3, alive, say) {
+  // Logged out: one thread's post from its page. "ok" (answered: readChecks has it), "limited"
+  // (Reddit said too many requests: the batch stops, nothing waits) or "failed".
+  async function checkThreadPage(t3, alive, signal) {
     for (let attempt = 1; ; attempt++) {
-      // Reddit's minute nearly spent: wait for the next one rather than use the rest
-      while (sideLow("site") && alive()) {
-        const s = Math.max(1, Math.ceil((rlState.site.resetAt - nowMsNow()) / 1000));
-        say("waiting " + s + " s for Reddit's rate limit…");
-        await sleep(1000);
-      }
-      if (!alive()) return false;
       try {
-        const d = await fetchPostOnly("/comments/" + t3.slice(3) + "/");
-        if (!d) return false; // (no post on the page: an age gate, say, or new markup)
+        const d = await fetchPostOnly("/comments/" + t3.slice(3) + "/", false, signal);
+        if (!d) return "failed"; // (no post on the page: an age gate, say, or new markup)
         readChecks.set(t3, { d, at: Date.now() });
-        return true;
+        return "ok";
       } catch (e) {
-        if (e.status === 404 || e.status === 403) { readChecks.set(t3, { d: null, at: Date.now() }); return true; }
-        if (!isTransient(e.status) || attempt >= 3 || !alive()) return false;
+        if (e.status === 404 || e.status === 403) { readChecks.set(t3, { d: null, at: Date.now() }); return "ok"; }
+        if (e.status === 429) return "limited";
+        if (!isTransient(e.status) || attempt >= 2 || !alive()) return "failed";
         await sleep(backoffMs(attempt, e.retryAfter));
+        if (!alive()) return "failed";
       }
     }
   }
@@ -8790,24 +8799,73 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       : capped ? "in the last " + ago : "in the last " + READ_DAYS + " days";
     return { text, why: why.join(" ") };
   }
-  // the box at the bottom (readStat: the current run's counts; untrackThread changes them too)
+  // the box at the bottom (readStat: this page's list and counts; untrackThread changes them too).
+  // s.halt says why a batch ended before the list did: "batch" (its READ_BATCH were checked),
+  // "limit" (Reddit's minute ran low) or "stopped" (Esc / "stop").
   let readStat = null;
+  let readResetTimer = 0;
   function renderReadStatus() {
     const box = document.querySelector(".orr-read-status");
     const s = readStat;
     if (!box || !s) return;
     const threads = (k) => k + (k === 1 ? " thread" : " threads");
-    let t;
+    // what's being checked, in the header beside "read threads" (its hover: why it may be less than READ_DAYS days)
+    const count = document.querySelector(".orr-read-count");
+    if (count) {
+      count.textContent = threads(s.n) + " read " + s.span.text;
+      count.title = s.span.why;
+    }
+    // the box: just the counts, as they change
+    const counts = () => s.checked + " of " + s.n + " checked · " + s.shown + " with new comments" +
+      (s.gone ? " · " + s.gone + " deleted or private" : "") + (s.failed ? " · " + s.failed + " couldn't be checked" : "");
+    const left = s.list.length - s.pos; // (not checked yet)
+    let t, act = null;
     if (!s.n) t = s.untracked ? "No more threads to follow." : "You haven't opened any threads " + s.span.text + ".";
-    else if (!s.done) t = "Checking the " + threads(s.n) + " you read " + s.span.text + " for new comments… " +
-      s.checked + " of " + s.n + " checked, " + s.shown + " with new comments." + (s.note ? " (" + s.note + ")" : "");
-    else t = (s.shown ? s.shown + " of the " + threads(s.n) + " you read " + s.span.text + " " + (s.shown === 1 ? "has" : "have") + " new comments."
-      : "None of the " + threads(s.n) + " you read " + s.span.text + " " + (s.n === 1 ? "has" : "have") + " new comments.") +
-      (s.gone ? " " + threads(s.gone) + " " + (s.gone === 1 ? "is" : "are") + " deleted, removed or private." : "") +
-      (s.failed ? " " + threads(s.failed) + " couldn't be checked." : "");
+    else if (s.running) {
+      t = "Checking… " + counts();
+      if (!s.api) act = ["orr-read-stop", "stop", "Stop checking (Esc)"];
+    } else if (!left) {
+      t = "All " + s.n + " checked · " + s.shown + " with new comments" +
+        (s.gone ? " · " + s.gone + " deleted or private" : "") + (s.failed ? " · " + s.failed + " couldn't be checked" : "");
+    } else {
+      t = counts();
+      // While Reddit's allowance is low (whatever stopped the batch: browsing since may have spent
+      // it too), "check more" would only stop again at once: count down to when it's renewed
+      // instead, every second, and offer it then. (Reddit's window isn't always a minute: its
+      // x-ratelimit-reset has said 3 minutes and more.)
+      clearTimeout(readResetTimer);
+      const sec = !s.api && sideLow("site") ? Math.ceil((rlState.site.resetAt - nowMsNow()) / 1000) : 0;
+      if (sec > 0) {
+        const wait = sec < 60 ? sec + " s" : Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0") + " min";
+        t += ". Paused so that Reddit's rate limit is not exceeded: more in " + wait;
+        readResetTimer = setTimeout(renderReadStatus, 1000);
+      } else {
+        if (s.halt === "stopped") t += " · stopped";
+        const k = Math.min(READ_BATCH, left);
+        act = ["orr-read-more", "check " + k + " more", "Check the next " + threads(k) + " (most recently read first)"];
+      }
+    }
     box.textContent = t;
-    box.title = s.span.why;
-    box.classList.toggle("orr-busy", !!s.n && !s.done);
+    if (act) {
+      const a = document.createElement("a");
+      a.href = "#";
+      a.className = act[0];
+      a.textContent = act[1];
+      a.title = act[2];
+      box.append(" ", a);
+    }
+    box.classList.toggle("orr-busy", !!s.running);
+  }
+  // Esc or "stop": end the running batch now, its request in flight too. (true: there was one)
+  function stopReadChecks() {
+    const s = readStat;
+    if (!s || !s.running || s.api || !document.querySelector(".orr-read-status")) return false;
+    readRun++;
+    if (readAbort) readAbort.abort();
+    s.running = false;
+    s.halt = "stopped";
+    renderReadStatus();
+    return true;
   }
   // "untrack" on a row: stop following that thread's new comments — its read record goes, so
   // it's off this page (and its "N new" off listings) until you open it again
@@ -8826,16 +8884,28 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       renderReadStatus();
     }
   }
-  async function runReadChecks() {
-    const gen = ++readRun;
-    const table = document.getElementById("siteTable");
-    if (!table) return;
-    const alive = () => readRun === gen && table.isConnected;
+  // A page's start: everything answered lately shows at once; a first batch is asked only if
+  // nothing was (coming Back from a thread shouldn't start one by itself: "check N more" does).
+  function runReadChecks() {
     const list = readCandidates();
-    const s = readStat = { n: list.length, checked: 0, shown: 0, gone: 0, failed: 0, untracked: 0, note: "", done: false, span: readSpan() };
-    const say = (note) => { s.note = note || ""; renderReadStatus(); };
-    if (!s.n) { s.done = true; renderReadStatus(); return; }
-    say("");
+    const s = readStat = { list, pos: 0, n: list.length, checked: 0, shown: 0, gone: 0, failed: 0, untracked: 0,
+      running: false, halt: "", api: false, span: readSpan() };
+    if (!s.n) { renderReadStatus(); return; }
+    readBatch(list.some((x) => freshCheck(x.t3)) ? 0 : READ_BATCH);
+  }
+  // Go on down the list: answered threads show as they come; at most `budget` threads are asked
+  // about (logged out), then it stops, saying why (s.halt).
+  async function readBatch(budget) {
+    const s = readStat;
+    const table = document.getElementById("siteTable");
+    if (!s || s.running || !table) return;
+    const gen = ++readRun;
+    const ctl = typeof AbortController === "function" ? new AbortController() : null;
+    readAbort = ctl;
+    const alive = () => readRun === gen && table.isConnected;
+    s.running = true;
+    s.halt = "";
+    renderReadStatus();
     const show = ({ t3, rec }) => {
       const h = freshCheck(t3); // (an older answer when this check failed: counted as not checked)
       s.checked++;
@@ -8849,27 +8919,37 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       if (ul) ul.insertAdjacentHTML("beforeend", `<li><a href="#" class="orr-untrack" title="Stop following this thread's new comments (until you open it again)">untrack</a></li>`);
       enhanceNewItems(table);
     };
-    // logged in: everything not checked lately, 100 a request (refused → the logged-out way)
-    let api = !!myName() && !noJson();
-    if (api) {
-      const todo = list.filter((x) => !freshCheck(x.t3)).map((x) => x.t3);
+    // logged in: everything not checked lately, 100 a request — no batches (refused → the logged-out way)
+    s.api = !!myName() && !noJson();
+    if (s.api) {
+      const todo = s.list.slice(s.pos).filter((x) => !freshCheck(x.t3)).map((x) => x.t3);
       for (let i = 0; i < todo.length && alive(); i += 100) {
-        try { await checkThreadsApi(todo.slice(i, i + 100)); } catch (e) { api = false; break; }
+        try { await checkThreadsApi(todo.slice(i, i + 100)); } catch (e) { s.api = false; break; }
       }
       if (!alive()) return;
     }
-    for (const x of list) {
-      if (!alive()) return;
-      const ask = !freshCheck(x.t3) && !api;
-      if (ask) await checkThreadPage(x.t3, alive, say);
-      if (!alive()) return;
+    let asked = 0;
+    while (s.pos < s.list.length) {
+      const x = s.list[s.pos];
+      const ask = !s.api && !freshCheck(x.t3);
+      if (ask) {
+        if (asked >= budget) { s.halt = "batch"; break; }
+        if (sideLow("site")) { s.halt = "limit"; break; } // (the rest of the minute is for you)
+        asked++;
+        const r = await checkThreadPage(x.t3, alive, ctl && ctl.signal);
+        if (!alive()) return; // (stopped, or left the page: this thread is asked again next time)
+        if (r === "limited") { s.halt = "limit"; break; }
+      }
       show(x);
-      say("");
-      if (ask) await sleep(READ_GAP); // (paced: the next may be another request)
+      s.pos++;
+      renderReadStatus();
+      if (ask && s.pos < s.list.length) {
+        await sleep(READ_GAP); // (paced: the next may be another request)
+        if (!alive()) return;
+      }
     }
-    if (!alive()) return;
-    s.done = true;
-    s.note = "";
+    if (readAbort === ctl) readAbort = null;
+    s.running = false;
     renderReadStatus();
   }
 
@@ -10249,6 +10329,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if ((el = t.closest(".subscribe-button .option"))) { stop(); toggleSubscribe(el); return true; }
     if ((el = t.closest("a.orr-markread"))) { stop(); toggleMarkRead(el); return true; }
     if ((el = t.closest("a.orr-untrack"))) { stop(); untrackThread(el); return true; }
+    if ((el = t.closest("a.orr-read-more"))) { stop(); readBatch(READ_BATCH); return true; }
+    if ((el = t.closest("a.orr-read-stop"))) { stop(); stopReadChecks(); return true; }
     if ((el = t.closest("#header-bottom-right a#logout"))) { stop(); logOut(el); return true; }
     return false;
   }
