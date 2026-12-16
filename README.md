@@ -35,6 +35,10 @@ What it does:
   you saw in it (or any listing) on an earlier visit, so checking a subreddit each day shows
   what's new; a post you opened that has new comments stays. With **Hide already-read
   posts**, the threads you opened go too.
+- **Read threads with new comments** — **read** in the top bar lists the threads you opened
+  in the last 7 days that have new comments since, from every subreddit, most recently read
+  first, each with its "N new". "untrack" drops one until you open it again. Logged out, each
+  thread is checked in turn (about one a second); a box at the bottom shows how far it has got.
 - **User tags & hover cards** — colored labels on users; hover a name or subreddit
   for a quick info card. On a subreddit (or a combined `r/a+b`), hover its name at the
   top to make the sort you're looking at its default ("make **top (past week)** the
