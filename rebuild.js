@@ -587,6 +587,26 @@
     return `<ul class="tabmenu">${lis}</ul>`;
   }
 
+  // ---------- the "read" page (the add-on's own) ----------
+  // Threads you read in the last READ_DAYS days whose comment count has grown since, from every
+  // subreddit (its link is in the top bar, after "users"). The rows arrive as each thread is
+  // checked (the runtime's loadRead), so it starts out empty; how far that's got shows in a box
+  // fixed to the bottom of the window, so it's in view wherever you've scrolled to.
+  const READ_DAYS = 7;
+  const THREAD_VISITS_CAP = 800; // read threads remembered (threadVisits; the oldest go first)
+  function buildReadPage(opts) {
+    opts = opts || {};
+    const inner =
+      buildHeader({ pageName: "read threads", pageHref: "/read/", me: opts.me, route: { scope: "read" } }) +
+      `<div class="side" role="complementary">${sideSearchHtml({ scope: "read" })}</div>` +
+      `<a name="content"></a>` +
+      `<div class="content" role="main">` +
+      `<div id="siteTable" class="sitetable linklisting"></div>` +
+      `<div class="orr-read-status" role="status" aria-live="polite">${esc(opts.status || "")}</div>` +
+      `</div>`;
+    return { className: "listing-page orr-read-page", inner };
+  }
+
   function navButtonsHtml(route, listing, count, t, extra) {
     const tq = (t ? "&t=" + t : "") + (extra || "");
     const parts = [];
@@ -1508,10 +1528,11 @@
     ).join("");
   }
   function srBarHtml(route) {
-    const cur = route && route.scope === "sub" ? String(route.sub || "").toLowerCase() : "";
+    const cur = route && route.scope === "sub" ? String(route.sub || "").toLowerCase() : route && route.scope === "read" ? "read" : "";
     return (
       `<div id="sr-header-area"><div class="width-clip"><div class="sr-list">` +
-      `<ul class="flat-list sr-bar hover">${srBarItems([["/r/popular/", "popular"], ["/r/all/", "all"], ["/users/", "users"]], cur)}</ul>` +
+      // ("read": the add-on's own page — threads you read lately that have new comments)
+      `<ul class="flat-list sr-bar hover">${srBarItems([["/r/popular/", "popular"], ["/r/all/", "all"], ["/users/", "users"], ["/read/", "read"]], cur)}</ul>` +
       `<span class="separator">&nbsp;|&nbsp;</span>` +
       `<ul class="flat-list sr-bar hover" id="sr-bar">${srBarItems(DEFAULT_SRBAR.map((s) => ["/r/" + s + "/", s]), cur)}</ul>` +
       `</div></div></div>`
@@ -1702,7 +1723,7 @@
     packagedMp4, stickiesFromHtml, railFromHtml, buildRailSidebar, buildAgeGate, userHoverFromHtml, subHoverFromHtml, parseCount,
     voteState, midcolHtml, actionButtonsHtml, editorHtml, mdPreview, buildMessage, buildMessagesPage, messageTabmenuHtml, messagePostPath,
     commentBlock, linkifyEmails, canonicalThreadPath, searchPostsFromHtml, htmlSearchPath, postPeekParts, postPeekHtml,
-    postFromOldThing, oldListingPath, expandCommentMedia,
+    postFromOldThing, oldListingPath, expandCommentMedia, buildReadPage,
   };
 
   // ---------- runtime driver -------------------------------------------
@@ -2713,6 +2734,14 @@ html.orr-fixedthumbs .thing.link .thumbnail img { width:70px; height:70px; max-w
 .orr-inf-sentinel { text-align:center; padding:10px; }
 /* below a listing that ran out (showListEnd) */
 .orr-list-end { text-align:center; padding:10px; color:#888; font-size:13px; }
+.orr-read-status { position:fixed; left:50%; bottom:12px; transform:translateX(-50%); z-index:90; max-width:min(90vw,760px);
+  padding:6px 12px; font-size:12px; color:#333; background:#f6f6f6; border:1px solid #ccc; border-radius:4px; box-shadow:0 2px 8px rgba(0,0,0,.2); }
+.orr-read-status:empty { display:none; }
+.orr-read-status.orr-busy::before { content:""; display:inline-block; width:8px; height:8px; margin-right:7px; border-radius:50%;
+  background:#ff8b60; vertical-align:middle; animation:orr-read-pulse 1s ease-in-out infinite alternate; }
+@keyframes orr-read-pulse { from { opacity:.25; } to { opacity:1; } }
+.orr-read-page #siteTable { padding-bottom:48px; } /* (the last row clear of the box) */
+html.orr-night .orr-read-status { color:#ccc; background:#262626; border-color:#444; }
 .orr-loading { color:#888; font-style:italic; font-size:13px; }
 .orr-loading.orr-error { color:#c00; font-style:normal; font-weight:bold; }
 a.orr-more { color:#369; }
@@ -3751,7 +3780,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (commentsResortInPlace) return;
     // Record this visit: timestamp + current comment count (powers the listing "N new" badge).
     const count = parseInt(post.getAttribute("data-comments") || "0", 10);
-    putRecord("threadVisits", t3, { t: Math.floor(nowMsNow() / 1000), c: count }, 800); // (logged out: this session only)
+    putRecord("threadVisits", t3, { t: Math.floor(nowMsNow() / 1000), c: count }, THREAD_VISITS_CAP); // (logged out: this session only)
   }
 
   // Grey read comments and fold — at the HIGHEST level of each all-read subtree —
@@ -7380,13 +7409,16 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     ];
   }
 
-  // Just the post from a thread page, for a hover peek. The post comes first (~60 KB of a
-  // page that runs to ~1 MB with its comments), so read until it's complete and stop.
-  async function fetchPostOnly(pathname) {
+  // Just the post from a thread page, for a hover peek (and the "read" page's checks). The post
+  // comes first (~60 KB of a page that runs to ~1 MB with its comments), so read until it's
+  // complete and stop. A short link (/comments/<id>/) gets a page that only redirects: follow
+  // it once.
+  async function fetchPostOnly(pathname, followed) {
     const res = await redditFetch(location.origin + pathname, { credentials: "include", headers: { Accept: HTML_ACCEPT } });
     if (!res.ok) {
       const err = new Error("HTTP " + res.status);
       err.status = res.status;
+      err.retryAfter = retryAfterOf(res);
       throw err;
     }
     let text = "";
@@ -7405,7 +7437,12 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         }
       }
     }
-    const el = parseHtmlDoc(text).querySelector("shreddit-post");
+    const doc = parseHtmlDoc(text);
+    const el = doc.querySelector("shreddit-post");
+    if (!el && !followed) {
+      const full = canonicalThreadPath(doc, pathname);
+      if (full) return fetchPostOnly(full, true);
+    }
     const d = el && postFromShreddit(el);
     // a ~640px rendition for the peek, not the full-size original the expando uses
     const img = d && el.querySelector("[slot='post-media-container'] img[data-post-media-primary], gallery-carousel li[slot^='page-'] img[srcset]");
@@ -8382,11 +8419,183 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (ORR.isSearchRoute(url)) return loadSearch(url, firstLoad);
     if (ORR.isWikiRoute && ORR.isWikiRoute(url)) return loadWiki(url, firstLoad);
     if (ORR.isMessageRoute && ORR.isMessageRoute(url)) return loadMessages(url, firstLoad);
+    if (ORR.isReadRoute && ORR.isReadRoute(url)) return loadRead(url, firstLoad);
   }
   // The pages this extension rebuilds (everything else stays new Reddit).
   function isRebuiltRoute(url) {
     return !!(ORR.isListingRoute(url) || ORR.isCommentsRoute(url) || ORR.isUserRoute(url) || ORR.isSearchRoute(url) ||
-      (ORR.isWikiRoute && ORR.isWikiRoute(url)) || (ORR.isMessageRoute && ORR.isMessageRoute(url)));
+      (ORR.isWikiRoute && ORR.isWikiRoute(url)) || (ORR.isMessageRoute && ORR.isMessageRoute(url)) ||
+      (ORR.isReadRoute && ORR.isReadRoute(url)));
+  }
+
+  // ---- the "read" page ----
+  // The threads you opened in the last READ_DAYS days (threadVisits: when, and how many comments
+  // they had then) whose comment count has grown since, most recently read first, from every
+  // subreddit. Only Reddit knows today's counts: logged in, /api/info gives 100 threads a
+  // request; logged out that's refused, so each thread's own page is read, only as far as the
+  // post (fetchPostOnly, ~60 KB), one at a time and paced (READ_GAP), waiting out Reddit's
+  // per-minute limit rather than using it up. The rows come in as the checks do. Answers are
+  // kept READ_CHECK_TTL (readChecks), so coming Back from a thread doesn't ask again; and a
+  // thread read since then drops off, since its record now holds the new count.
+  const readChecks = new Map(); // t3 → { d: the post's data (null: deleted, removed or private), at }
+  const READ_CHECK_TTL = 5 * 60000;
+  const READ_GAP = 900; // ms between logged-out checks (~1 a second, like infinite scroll's pages)
+  let readRun = 0; // the running check's generation: a new page (or a new run) ends the old one
+  function readCandidates() {
+    const since = Math.floor(Date.now() / 1000) - READ_DAYS * 86400;
+    return Object.entries(dataCache.threadVisits || {})
+      .filter(([k, r]) => /^t3_[a-z0-9]+$/i.test(k) && r && typeof r === "object" && r.t >= since && r.c != null)
+      .sort((a, b) => b[1].t - a[1].t)
+      .map(([t3, rec]) => ({ t3, rec }));
+  }
+  function freshCheck(t3) {
+    const h = readChecks.get(t3);
+    return h && Date.now() - h.at < READ_CHECK_TTL ? h : null;
+  }
+  // Logged in: today's data for up to 100 threads in one request (missing from the answer: gone)
+  async function checkThreadsApi(t3s) {
+    const res = await redditFetch(location.origin + "/api/info.json?raw_json=1&id=" + t3s.join(","));
+    if (!res.ok) { const e = new Error("HTTP " + res.status); e.status = res.status; e.retryAfter = retryAfterOf(res); throw e; }
+    const j = await res.json();
+    const got = new Map((((j && j.data) || {}).children || []).filter((c) => c.kind === "t3" && c.data).map((c) => [c.data.name, c.data]));
+    t3s.forEach((t3) => readChecks.set(t3, { d: got.get(t3) || null, at: Date.now() }));
+  }
+  // Logged out: one thread's post from its page. Returns false if it couldn't be checked.
+  async function checkThreadPage(t3, alive, say) {
+    for (let attempt = 1; ; attempt++) {
+      // Reddit's minute nearly spent: wait for the next one rather than use the rest
+      while (sideLow("site") && alive()) {
+        const s = Math.max(1, Math.ceil((rlState.site.resetAt - nowMsNow()) / 1000));
+        say("waiting " + s + " s for Reddit's rate limit…");
+        await sleep(1000);
+      }
+      if (!alive()) return false;
+      try {
+        const d = await fetchPostOnly("/comments/" + t3.slice(3) + "/");
+        if (!d) return false; // (no post on the page: an age gate, say, or new markup)
+        readChecks.set(t3, { d, at: Date.now() });
+        return true;
+      } catch (e) {
+        if (e.status === 404 || e.status === 403) { readChecks.set(t3, { d: null, at: Date.now() }); return true; }
+        if (!isTransient(e.status) || attempt >= 3 || !alive()) return false;
+        await sleep(backoffMs(attempt, e.retryAfter));
+      }
+    }
+  }
+  async function loadRead(url, firstLoad) {
+    hideGuard();
+    try { await fetchMe(); } catch (e) { /* logged out */ }
+    await ensureCss();
+    active = true; // before replaceBody(): see loadListing's comment on why
+    try {
+      replaceBody(buildReadPage({ me: meCached }), "read threads — old reddit");
+    } catch (e) {
+      fallBack("couldn't build the read page — " + String((e && e.message) || e).slice(0, 80));
+      unhideGuard();
+      return;
+    }
+    unhideGuard();
+    patchHeader();
+    runReadChecks();
+  }
+  // What "lately" covers: READ_DAYS days, unless less is remembered — at most THREAD_VISITS_CAP
+  // threads (the oldest are forgotten first), and logged out, only this browser session's,
+  // unless they're kept (keepReadOn). { text: for the sentence, why: the box's hover text }
+  function readSpan() {
+    const now = Math.floor(Date.now() / 1000);
+    const times = Object.values(dataCache.threadVisits || {}).map((r) => (typeof r === "number" ? r : r && r.t) || 0).filter(Boolean);
+    const oldest = times.length ? Math.min(...times) : 0;
+    const capped = times.length >= THREAD_VISITS_CAP && oldest > now - READ_DAYS * 86400;
+    const secs = now - oldest;
+    const ago = secs < 48 * 3600 ? Math.max(1, Math.round(secs / 3600)) + " hours" : (secs / 86400).toFixed(1).replace(/\.0$/, "") + " days";
+    const sessionOnly = !myName() && !keepReadOn;
+    const why = [];
+    if (capped) why.push("The add-on remembers the last " + THREAD_VISITS_CAP + " threads you opened and forgets older ones, so this covers the last " + ago + ", not " + READ_DAYS + " days.");
+    if (sessionOnly) why.push("Logged out, read threads are kept only until the browser closes, unless \"Keep read threads and subreddit visits while logged out\" is on in Options.");
+    const text = sessionOnly ? "in this browser session" + (capped ? " (the last " + ago + ")" : "")
+      : capped ? "in the last " + ago : "in the last " + READ_DAYS + " days";
+    return { text, why: why.join(" ") };
+  }
+  // the box at the bottom (readStat: the current run's counts; untrackThread changes them too)
+  let readStat = null;
+  function renderReadStatus() {
+    const box = document.querySelector(".orr-read-status");
+    const s = readStat;
+    if (!box || !s) return;
+    const threads = (k) => k + (k === 1 ? " thread" : " threads");
+    let t;
+    if (!s.n) t = s.untracked ? "No more threads to follow." : "You haven't opened any threads " + s.span.text + ".";
+    else if (!s.done) t = "Checking the " + threads(s.n) + " you read " + s.span.text + " for new comments… " +
+      s.checked + " of " + s.n + " checked, " + s.shown + " with new comments." + (s.note ? " (" + s.note + ")" : "");
+    else t = (s.shown ? s.shown + " of the " + threads(s.n) + " you read " + s.span.text + " " + (s.shown === 1 ? "has" : "have") + " new comments."
+      : "None of the " + threads(s.n) + " you read " + s.span.text + " " + (s.n === 1 ? "has" : "have") + " new comments.") +
+      (s.gone ? " " + threads(s.gone) + " " + (s.gone === 1 ? "is" : "are") + " deleted, removed or private." : "") +
+      (s.failed ? " " + threads(s.failed) + " couldn't be checked." : "");
+    box.textContent = t;
+    box.title = s.span.why;
+    box.classList.toggle("orr-busy", !!s.n && !s.done);
+  }
+  // "untrack" on a row: stop following that thread's new comments — its read record goes, so
+  // it's off this page (and its "N new" off listings) until you open it again
+  function untrackThread(el) {
+    const thing = thingOf(el);
+    const t3 = thing && thing.getAttribute("data-fullname");
+    if (!t3) return;
+    putRecord("threadVisits", t3);
+    readChecks.delete(t3);
+    thing.remove();
+    if (readStat) {
+      readStat.n--;
+      readStat.shown--;
+      readStat.checked--;
+      readStat.untracked++;
+      renderReadStatus();
+    }
+  }
+  async function runReadChecks() {
+    const gen = ++readRun;
+    const table = document.getElementById("siteTable");
+    if (!table) return;
+    const alive = () => readRun === gen && table.isConnected;
+    const list = readCandidates();
+    const s = readStat = { n: list.length, checked: 0, shown: 0, gone: 0, failed: 0, untracked: 0, note: "", done: false, span: readSpan() };
+    const say = (note) => { s.note = note || ""; renderReadStatus(); };
+    if (!s.n) { s.done = true; renderReadStatus(); return; }
+    say("");
+    const show = ({ t3, rec }) => {
+      const h = freshCheck(t3); // (an older answer when this check failed: counted as not checked)
+      s.checked++;
+      if (!h) { s.failed++; return; }
+      if (!h.d) { s.gone++; return; }
+      if ((h.d.num_comments || 0) <= rec.c) return;
+      s.shown++;
+      table.insertAdjacentHTML("beforeend", buildItem(h.d, { rank: s.shown, odd: s.shown % 2 === 1, showSub: true, expandoButton: true }));
+      const ul = table.querySelector(":scope > [id='thing_" + t3 + "'] .entry .flat-list.buttons");
+      if (ul) ul.insertAdjacentHTML("beforeend", `<li><a href="#" class="orr-untrack" title="Stop following this thread's new comments (until you open it again)">untrack</a></li>`);
+      enhanceNewItems(table);
+    };
+    // logged in: everything not checked lately, 100 a request (refused → the logged-out way)
+    let api = !!myName() && !noJson();
+    if (api) {
+      const todo = list.filter((x) => !freshCheck(x.t3)).map((x) => x.t3);
+      for (let i = 0; i < todo.length && alive(); i += 100) {
+        try { await checkThreadsApi(todo.slice(i, i + 100)); } catch (e) { api = false; break; }
+      }
+      if (!alive()) return;
+    }
+    for (const x of list) {
+      if (!alive()) return;
+      const ask = !freshCheck(x.t3) && !api;
+      if (ask) await checkThreadPage(x.t3, alive, say);
+      if (!alive()) return;
+      show(x);
+      say("");
+      if (ask) await sleep(READ_GAP); // (paced: the next may be another request)
+    }
+    if (!alive()) return;
+    s.done = true;
+    s.note = "";
+    renderReadStatus();
   }
 
   async function loadWiki(url, firstLoad) {
@@ -9764,6 +9973,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if ((el = t.closest("a.orr-ed-help"))) { stop(); toggleFormattingHelp(el.closest("form"), el); return true; }
     if ((el = t.closest(".subscribe-button .option"))) { stop(); toggleSubscribe(el); return true; }
     if ((el = t.closest("a.orr-markread"))) { stop(); toggleMarkRead(el); return true; }
+    if ((el = t.closest("a.orr-untrack"))) { stop(); untrackThread(el); return true; }
     if ((el = t.closest("#header-bottom-right a#logout"))) { stop(); logOut(el); return true; }
     return false;
   }

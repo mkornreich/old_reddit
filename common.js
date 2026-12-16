@@ -202,6 +202,13 @@
     return null;
   }
 
+  // The add-on's own "read" page (not a Reddit page; new Reddit answers it with its "page not
+  // found"): threads you read lately that have new comments since.
+  function isReadRoute(loc) {
+    const pathname = loc && loc.pathname != null ? loc.pathname : String(loc || "");
+    return /^\/read\/?$/.test(pathname) ? { scope: "read", basePath: "/read" } : null;
+  }
+
   // Reddit Answers (/answers/…) — not an old-reddit feature and not rebuildable
   // (it's a shadow-DOM app), but we frame it in an old-reddit-style top bar.
   function isAnswersRoute(loc) {
@@ -258,6 +265,6 @@
   globalThis.ORR = {
     api, DEFAULTS, SORTS_SUB, SORTS_FRONT, USER_SECTIONS,
     getPrefs, setPrefs, getData, isListingRoute, isCommentsRoute, isUserRoute, isSearchRoute, isAnswersRoute, isWikiRoute,
-    isMessageRoute, mediaImageUrl, videoPageId, withoutChallenge,
+    isMessageRoute, isReadRoute, mediaImageUrl, videoPageId, withoutChallenge,
   };
 })();
