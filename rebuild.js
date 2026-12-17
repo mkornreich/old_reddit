@@ -8887,7 +8887,11 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   // A page's start: everything answered lately shows at once; a first batch is asked only if
   // nothing was (coming Back from a thread shouldn't start one by itself: "check N more" does).
   function runReadChecks() {
+    // What was answered lately first, so all of it shows at once — a thread read since (now at the
+    // top, never checked) would otherwise stop the page before it — then the rest, most recently
+    // read first, for "check N more".
     const list = readCandidates();
+    list.sort((a, b) => (freshCheck(a.t3) ? 0 : 1) - (freshCheck(b.t3) ? 0 : 1));
     const s = readStat = { list, pos: 0, n: list.length, checked: 0, shown: 0, gone: 0, failed: 0, untracked: 0,
       running: false, halt: "", api: false, span: readSpan() };
     if (!s.n) { renderReadStatus(); return; }
