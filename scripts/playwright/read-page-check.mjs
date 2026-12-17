@@ -5,15 +5,15 @@
 //    hour or less ago): three busy r/AskReddit threads with fewer comments than now, one with more
 //    (no new comments), one thread that doesn't exist; plus one read 8 days ago (not counted).
 //    1. /r/…'s top bar has "read"; /read/ opened afresh (Reddit's "page not found") is rebuilt, with
-//       "read" marked; the box at the bottom says how far the checks have got, then the result
-//       ("3 of the 5 threads you read in this browser session have new comments. …"), and its hover
-//       text explains the session-only records;
+//       "read" marked; beside "read threads" in the header, "5 threads read in this browser
+//       session", its hover text explaining the session-only records; the box at the bottom says
+//       how far the checks have got, then the result ("All 5 checked · 3 with new comments · …");
 //    2. the three are listed, most recently read first, each with "N new" and "untrack";
-//    3. "untrack" removes the row and the record, and the box counts one fewer;
+//    3. "untrack" removes the row and the record, and the box and the header count one fewer;
 //    4. a row's thread opened in-page, then Back: that thread is gone from the page (its record holds
-//       today's count), the other row stays, and nothing is asked again (answers kept 5 minutes);
-//    5. "read" in a listing's top bar opens the page in-page (it asks afresh: A may be back, if it got
-//       new comments since you opened it).
+//       today's count), the other row stays, and nothing is asked again (answers kept 30 minutes);
+//    5. "read" in a listing's top bar opens the page in-page, from the answers it has (issue #43: a
+//       return visit asks nothing by itself; "check N more" would).
 // B. A stand-in login (me.json answered here) and Reddit's /api/info answered here: one request
 //    checks all three records, no thread page is read; one is listed ("4 new"), one has no new
 //    comments, and one missing from the answer counts as deleted. With /api/info refused (403),
@@ -123,7 +123,11 @@ const waitDone = async (ms = 90000) => { // the box: no longer checking
 };
 const rows = () => page.evaluate(() => Array.from(document.querySelectorAll("#siteTable > .thing.link[data-fullname]")).map((t) => ({
   id: t.getAttribute("data-fullname"), isNew: (t.querySelector(".orr-newcount") || {}).textContent || "", untrack: !!t.querySelector("a.orr-untrack") })));
-const box = () => page.evaluate(() => { const b = document.querySelector(".orr-read-status"); return b ? { text: b.textContent, title: b.title, busy: b.classList.contains("orr-busy") } : null; });
+const box = () => page.evaluate(() => {
+  const b = document.querySelector(".orr-read-status");
+  const c = document.querySelector(".orr-read-count"); // (beside "read threads" in the header)
+  return b ? { text: b.textContent, busy: b.classList.contains("orr-busy"), count: c ? c.textContent : "", title: c ? c.title : "" } : null;
+});
 const readLink = () => page.evaluate(() => { const a = Array.from(document.querySelectorAll("#sr-header-area a")).find((x) => x.textContent === "read"); return a ? { href: a.getAttribute("href"), selected: a.classList.contains("selected") } : null; });
 
 // ---------------- A. logged out
@@ -164,10 +168,12 @@ await page.screenshot({ path: path.join(outDir, "read-page.png") }).catch(() => 
 console.log("box while checking:", JSON.stringify(early), "| done after", took, "ms:", JSON.stringify(done), "| thread pages asked:", threadAsks);
 ok(await page.evaluate(() => document.documentElement.classList.contains("orr-rebuilt") && /read threads/.test(document.title)) && rl2 && rl2.selected,
   `1. /read/ opened afresh is rebuilt, with "read" marked in the top bar (${JSON.stringify(rl2)})`);
-ok(!!early && (early.busy ? /^Checking the 5 threads you read in this browser session for new comments… \d of 5 checked, \d with new comments\./.test(early.text) : true),
+ok(!!early && (early.busy ? /^Checking… \d of 5 checked · \d with new comments/.test(early.text) : true),
   `1. while checking, the box says how far it has got ("${early && early.text}")`);
-ok(!!done && /^3 of the 5 threads you read in this browser session have new comments\. 1 thread (is deleted, removed or private|couldn't be checked)\.$/.test(done.text) && /Logged out/.test(done.title),
-  `1. then the result ("${done && done.text}"; hover: "${done && done.title.slice(0, 60)}…")`);
+ok(!!done && /^All 5 checked · 3 with new comments · 1 (deleted or private|couldn't be checked)$/.test(done.text),
+  `1. then the result ("${done && done.text}")`);
+ok(!!done && done.count === "5 threads read in this browser session" && /Logged out/.test(done.title),
+  `1. the header says what's checked ("${done && done.count}"; hover: "${done && done.title.slice(0, 60)}…")`);
 let r = await rows();
 ok(JSON.stringify(r.map((x) => x.id)) === JSON.stringify([A.id, B.id, C.id]) && r.every((x) => /^\d+ new$/.test(x.isNew) && x.untrack),
   `2. the three are listed, most recently read first, with "N new" and "untrack" (${JSON.stringify(r)})`);
@@ -178,8 +184,8 @@ await page.waitForTimeout(2500);
 r = await rows();
 const tv = (((await store(ctx, "session", "get", ["threadVisits"])) || {}).threadVisits) || {};
 const b3 = await box();
-ok(!r.some((x) => x.id === C.id) && !has(tv, C.id) && has(tv, A.id) && /^2 of the 4 threads/.test(b3.text),
-  `3. "untrack" removes the row (${!r.some((x) => x.id === C.id)}) and the record (${!has(tv, C.id)}); the box: "${b3.text}"`);
+ok(!r.some((x) => x.id === C.id) && !has(tv, C.id) && has(tv, A.id) && /^All 4 checked · 2 with new comments/.test(b3.text) && /^4 threads read/.test(b3.count),
+  `3. "untrack" removes the row (${!r.some((x) => x.id === C.id)}) and the record (${!has(tv, C.id)}); the box: "${b3.text}"; the header: "${b3.count}"`);
 
 // 4. A's thread in-page, then Back
 await page.click(`#siteTable > [data-fullname="${A.id}"] a.comments`).catch(() => {});
@@ -242,8 +248,8 @@ for (const refuse of [false, true]) {
   console.log(refuse ? "B (refused)" : "B", "info asks:", JSON.stringify(infoAsks), "| thread pages:", threadAsks, "| box:", bb && bb.text, "| rows:", JSON.stringify(rb));
   if (!refuse) {
     ok(infoAsks.length === 1 && infoAsks[0].length === 3 && threadAsks === 0, `B. logged in: one /api/info request for the 3 records (${JSON.stringify(infoAsks)}), no thread page read (${threadAsks})`);
-    ok(JSON.stringify(rb) === JSON.stringify([{ id: X, isNew: "4 new", untrack: true }]) && /^1 of the 3 threads you read in the last 7 days has new comments\. 1 thread is deleted, removed or private\.$/.test(bb && bb.text),
-      `B. one listed with "4 new"; the box: "${bb && bb.text}"`);
+    ok(JSON.stringify(rb) === JSON.stringify([{ id: X, isNew: "4 new", untrack: true }]) && /^All 3 checked · 1 with new comments · 1 deleted or private$/.test(bb && bb.text) && !!bb && bb.count === "3 threads read in the last 7 days",
+      `B. one listed with "4 new"; the box: "${bb && bb.text}"; the header: "${bb && bb.count}"`);
   } else {
     ok(infoAsks.length >= 1 && threadAsks >= 3 && !!bb && !bb.busy, `B. /api/info refused: it reads the threads' pages instead (${threadAsks} asked), and finishes ("${bb && bb.text}")`);
   }
