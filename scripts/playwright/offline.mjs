@@ -858,6 +858,24 @@ const closedPoll = await page.evaluate(() => {
 check("logged out: a closed poll's results — each choice with its count and share, \"3,510 votes · voting closed\", no vote link",
   closedPoll.poll && closedPoll.poll.orr_closed && closedPoll.options.join("|") === "Yes|No" && closedPoll.counts.join("|") === "1,531 (44%)|1,979 (56%)" && closedPoll.bars === 2 &&
   closedPoll.meta === "3,510 votes · voting closed" && !closedPoll.vote, JSON.stringify(closedPoll));
+// Record maps are trimmed to their newest entries by each entry's own time, not by key order
+// (Chromium's storage hands a map back with its keys sorted: the lowest ids, the oldest posts,
+// would go first). Collapsed comments: { t, ids }, or (before v3.17.53) a bare list of ids.
+const capped = await page.evaluate(() => {
+  const R = globalThis.ORR_REBUILD;
+  // ids in sorted order, as Chromium returns them; the lowest ids are the ones read last
+  const threads = { t3_a1: { t: 900, c: 1 }, t3_a2: { t: 800, c: 1, p: "x/y" }, t3_a3: 100, t3_a4: { t: 50, c: 2 }, t3_a5: { t: 700, c: 3 } };
+  R.capRecords(threads, 3);
+  const seen = { t3_b1: 30, t3_b2: 20, t3_b3: 10 };
+  R.capRecords(seen, 3); // (at the cap: nothing goes)
+  const coll = { t3_c1: ["t1_x"], t3_c2: { t: 500, ids: ["t1_y"] }, t3_c3: ["t1_z"], t3_c4: { t: 400, ids: ["t1_w"] } };
+  R.capRecords(coll, 3); // (the bare lists have no time: the first of them goes)
+  return { threads: Object.keys(threads), seen: Object.keys(seen), coll: Object.keys(coll),
+    ids: [R.collapsedIds(["t1_a", 5, "t1_b"]), R.collapsedIds({ t: 1, ids: ["t1_c"] }), R.collapsedIds(null), R.collapsedIds({ t: 1 })] };
+});
+check("record maps keep their newest entries by each one's time, not their key order; collapsed comments read both shapes",
+  capped.threads.join() === "t3_a1,t3_a2,t3_a5" && capped.seen.join() === "t3_b1,t3_b2,t3_b3" && capped.coll.join() === "t3_c2,t3_c3,t3_c4" &&
+  JSON.stringify(capped.ids) === JSON.stringify([["t1_a", "t1_b"], ["t1_c"], [], []]), JSON.stringify(capped));
 console.log(fail ? `\n${fail} FAILED` : "\nALL PASS");
 await browser.close();
 process.exit(fail ? 1 : 0);
