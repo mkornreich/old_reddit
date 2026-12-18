@@ -7162,8 +7162,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
 
   // A subreddit page's "community highlight" cards (its stickies) → t3 data. A card
   // carries the title, permalink, vote/comment counts and sometimes a thumbnail or
-  // flair — no author or post time (buildItem leaves those out of the tagline).
-  // (Approach from PR #28 by @dirkaw.)
+  // flair — no author or post time (buildItem leaves those out of the tagline):
+  // fillStickies fetches those. (Approach from PR #28 by @dirkaw.)
   function stickiesFromHtml(doc) {
     const out = [];
     doc.querySelectorAll("community-highlight-card").forEach((card) => {
@@ -7187,6 +7187,39 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       });
     });
     return out;
+  }
+  // A highlight card has no author or post time, but the sticky's own thread page has them: ask
+  // for it alongside the feed. Only the post is read (~60 KB), at its full address, so there's
+  // no redirect first: one request, 2 of the ~275 units Reddit allows logged out per 10 minutes.
+  // The answer is remembered for this browser session (a sticky stays up for days), so a
+  // subreddit's stickies are asked about once. Not asked while Reddit's allowance is low, and
+  // never waited on more than STICKY_WAIT: a slow answer only means the card as before.
+  const STICKY_WAIT = 3000;
+  const STICKY_KEEP = 300; // stickies remembered (the oldest answers are dropped)
+  const stickyAsked = new Map(); // t3 -> Promise<{ a, c } | null>: this page's requests
+  let stickyTimesP = null; // -> this browser session's answers, t3 -> { a: author, c: created_utc }
+  function fillStickies(list) {
+    if (!stickyTimesP) stickyTimesP = sessionArea.get(["stickyTimes"]).then((r) => r.stickyTimes || {});
+    return stickyTimesP.then((known) => Promise.all(list.map((s) => {
+      const put = (k) => (k ? Object.assign(s, { author: k.a, created_utc: k.c }) : s);
+      if (known[s.name]) return put(known[s.name]);
+      let p = stickyAsked.get(s.name);
+      if (!p) {
+        if (sideLow("site") || !/^\/r\/[A-Za-z0-9_]+\/comments\/[a-z0-9]+\/[^/?#]+\/$/i.test(s.permalink)) return s;
+        p = fetchPostOnly(s.permalink).then((d) => {
+          if (!d || d.name !== s.name || !d.created_utc) return null;
+          const k = { a: d.author || "", c: d.created_utc };
+          known[s.name] = k;
+          const names = Object.keys(known);
+          names.slice(0, Math.max(0, names.length - STICKY_KEEP)).forEach((n) => delete known[n]);
+          sessionArea.set({ stickyTimes: known });
+          return k;
+        }).catch(() => null);
+        stickyAsked.set(s.name, p);
+        p.then((k) => { if (!k) stickyAsked.delete(s.name); }); // (asked again next time)
+      }
+      return Promise.race([p, sleep(STICKY_WAIT).then(() => null)]).then(put);
+    })));
   }
 
   // A subreddit's right-rail partial → { name, prefixedName, description,
@@ -7371,7 +7404,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     // "community highlight" cards. Old reddit shows them atop the first hot page,
     // so fetch that page alongside (best-effort: no stickies if it fails).
     const stickiesP = route.scope === "sub" && (route.sort || "hot") === "hot" && !params.after && !/^all$/i.test(route.sub)
-      ? fetchHtmlDoc("/r/" + encodeURIComponent(route.sub) + "/").then(stickiesFromHtml).catch(() => [])
+      ? fetchHtmlDoc("/r/" + encodeURIComponent(route.sub) + "/").then(stickiesFromHtml).then(fillStickies).catch(() => [])
       : Promise.resolve([]);
     const posts = [];
     let next = null, path = first;
@@ -8336,6 +8369,40 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     }
   }
 
+  // A combined listing (r/a+b) that couldn't be loaded. Reddit serves those only from old
+  // reddit's own pages, and logged out it has taken to refusing them ("You've been blocked by
+  // network security", even with the add-on off; seen 2026-12-16), while each subreddit's own
+  // page still comes. Reddit's page stays, below a band that links each subreddit on its own.
+  function showCombinedHelp(route) {
+    const subs = Array.from(new Set(route.sub.split("+").filter((s) => /^[A-Za-z0-9_]+$/.test(s))));
+    if (subs.length < 2) return;
+    const put = () => {
+      if (!document.body || document.getElementById("orr-combined-help")) return;
+      const box = document.createElement("div");
+      box.id = "orr-combined-help";
+      box.setAttribute("role", "note");
+      box.style.cssText = "position:relative;z-index:2147483647;box-sizing:border-box;width:100%;padding:12px 16px;" +
+        "background:#eff7ff;border-bottom:1px solid #5f99cf;color:#222;font:13px/1.5 verdana,arial,helvetica,sans-serif;text-align:left";
+      const p = document.createElement("p");
+      p.style.cssText = "margin:0 0 6px";
+      p.textContent = "It seems that Reddit blocked this multi-reddit. The subreddits in it might still be available on their own:";
+      const list = document.createElement("p");
+      list.style.cssText = "margin:0";
+      subs.forEach((s, i) => {
+        if (i) list.append(" · ");
+        const a = document.createElement("a");
+        a.href = "/r/" + s + "/";
+        a.textContent = "r/" + s;
+        a.style.cssText = "color:#0079d3;font-weight:bold;text-decoration:none";
+        list.append(a);
+      });
+      box.append(p, list);
+      document.body.prepend(box);
+    };
+    if (document.body) put();
+    else document.addEventListener("DOMContentLoaded", put, { once: true });
+  }
+
   async function loadListing(url, firstLoad) {
     const route = ORR.isListingRoute(url);
     if (!route) return;
@@ -8401,8 +8468,10 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (watchdog) clearTimeout(watchdog);
     if (gaveUp) return;
     if (!json) {
-      if (firstLoad) fallBack("couldn't load the listing", { status: lastStatus }); // give up → new Reddit
-      else failNav(url, lastStatus);
+      if (firstLoad) {
+        fallBack("couldn't load the listing", { status: lastStatus }); // give up → new Reddit
+        if (route.combined) showCombinedHelp(route);
+      } else failNav(url, lastStatus);
       return;
     }
     await ensureCss();
