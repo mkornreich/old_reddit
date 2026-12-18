@@ -2010,6 +2010,24 @@
       }
     }).catch(() => {});
   }
+  // Give threadVisits records their thread's address (p: see threadPathOf) where they have none:
+  // paths is t3 → p. In place, unlike putRecords, which moves an entry to the end of the map: an
+  // entry keeps its place, so THREAD_VISITS_CAP still forgets threads in the order they were
+  // read. A record that's gone, or has p already (opened again since), is left as it is.
+  function addThreadPaths(paths) {
+    const ids = Object.keys(paths);
+    if (!ids.length) return;
+    const put = (m) => ids.filter((id) => { const r = m[id]; return r && typeof r === "object" && !r.p && (r.p = paths[id]); }).length;
+    put(dataCache.threadVisits || {});
+    recordQueue = recordQueue.then(async () => {
+      const here = await recordsArea("threadVisits");
+      const cur = await areaOf(here).get({ threadVisits: null }).catch(() => ({}));
+      const m = cur && cur.threadVisits;
+      if (!m || !put(m)) return; // (nothing to add there)
+      act[here].threadVisits = m;
+      await areaOf(here).set({ threadVisits: m });
+    }).catch(() => {});
+  }
   function putRecentSub(sub) {
     const same = (s) => s && s.toLowerCase() === sub.toLowerCase();
     dataCache.recentSubs = [sub].concat((dataCache.recentSubs || []).filter((s) => !same(s))).slice(0, 12);
@@ -3913,9 +3931,27 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     // sort-order change would immediately "catch up" curThreadLast to now,
     // flagging everything as read and folding it all away.
     if (commentsResortInPlace) return;
-    // Record this visit: timestamp + current comment count (powers the listing "N new" badge).
+    // Record this visit: timestamp + current comment count (powers the listing "N new" badge),
+    // and where the thread is (p: see threadPathOf), for the "read" page's checks.
     const count = parseInt(post.getAttribute("data-comments") || "0", 10);
-    putRecord("threadVisits", t3, { t: Math.floor(nowMsNow() / 1000), c: count }, THREAD_VISITS_CAP); // (logged out: this session only)
+    const rec = { t: Math.floor(nowMsNow() / 1000), c: count };
+    const p = threadPathKey(t3, post.getAttribute("data-permalink"));
+    if (p) rec.p = p;
+    putRecord("threadVisits", t3, rec, THREAD_VISITS_CAP); // (logged out: this session only)
+  }
+  // A thread's full address from its threadVisits record: p is "<subreddit>/<title slug>".
+  // Reddit answers the short /comments/<id>/ with a redirect to the full address, and counts the
+  // redirect against its rate limit like a page (2 units each, of 275 per 10 minutes logged
+  // out); a wrong or missing slug gets a page that only redirects by script. So the full address
+  // halves what a check costs. (A record from before p uses the short one, until a check
+  // answers: then it gets its p, see addThreadPaths.)
+  function threadPathKey(t3, permalink) { // a thread's permalink → its p, or null
+    const m = new RegExp("^/r/([A-Za-z0-9_]+)/comments/" + t3.slice(3) + "/([^/?#]+)/").exec(permalink || "");
+    return m ? m[1] + "/" + m[2] : null;
+  }
+  function threadPathOf(t3, rec) {
+    const m = rec && typeof rec.p === "string" && /^([A-Za-z0-9_]+)\/([^/?#]+)$/.exec(rec.p);
+    return m ? "/r/" + m[1] + "/comments/" + t3.slice(3) + "/" + m[2] + "/" : "/comments/" + t3.slice(3) + "/";
   }
 
   // Grey read comments and fold — at the HIGHEST level of each all-read subtree —
@@ -8794,7 +8830,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   const readChecks = new Map(); // t3 → { d: the post's data (null: deleted, removed or private), at }
   const READ_CHECK_TTL = 30 * 60000;
   const READ_GAP = 900; // ms between logged-out checks (~1 a second, like infinite scroll's pages)
-  const READ_BATCH = 20; // logged-out threads checked per batch (each one or two requests)
+  const READ_BATCH = 20; // logged-out threads checked per batch (each one request; two for a record without p)
   let readRun = 0; // the running batch's generation: a new page, batch or a stop ends the old one
   let readAbort = null; // aborts the running batch's request in flight (stopReadChecks)
   function readCandidates() {
@@ -8818,10 +8854,10 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   }
   // Logged out: one thread's post from its page. "ok" (answered: readChecks has it), "limited"
   // (Reddit said too many requests: the batch stops, nothing waits) or "failed".
-  async function checkThreadPage(t3, alive, signal) {
+  async function checkThreadPage(t3, rec, alive, signal) {
     for (let attempt = 1; ; attempt++) {
       try {
-        const d = await fetchPostOnly("/comments/" + t3.slice(3) + "/", false, signal);
+        const d = await fetchPostOnly(threadPathOf(t3, rec), false, signal);
         if (!d) return "failed"; // (no post on the page: an age gate, say, or new markup)
         readChecks.set(t3, { d, at: Date.now() });
         return "ok";
@@ -9002,24 +9038,32 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       if (!alive()) return;
     }
     let asked = 0;
-    while (s.pos < s.list.length) {
-      const x = s.list[s.pos];
-      const ask = !s.api && !freshCheck(x.t3);
-      if (ask) {
-        if (asked >= budget) { s.halt = "batch"; break; }
-        if (sideLow("site")) { s.halt = "limit"; break; } // (the rest of the minute is for you)
-        asked++;
-        const r = await checkThreadPage(x.t3, alive, ctl && ctl.signal);
-        if (!alive()) return; // (stopped, or left the page: this thread is asked again next time)
-        if (r === "limited") { s.halt = "limit"; break; }
+    const paths = {}; // t3 → p, for the records checked at their short address (written at the end)
+    try {
+      while (s.pos < s.list.length) {
+        const x = s.list[s.pos];
+        const ask = !s.api && !freshCheck(x.t3);
+        if (ask) {
+          if (asked >= budget) { s.halt = "batch"; break; }
+          if (sideLow("site")) { s.halt = "limit"; break; } // (the rest of the minute is for you)
+          asked++;
+          const r = await checkThreadPage(x.t3, x.rec, alive, ctl && ctl.signal);
+          const h = r === "ok" && !x.rec.p && readChecks.get(x.t3);
+          const p = h && h.d && threadPathKey(x.t3, h.d.permalink);
+          if (p) paths[x.t3] = p;
+          if (!alive()) return; // (stopped, or left the page: this thread is asked again next time)
+          if (r === "limited") { s.halt = "limit"; break; }
+        }
+        show(x);
+        s.pos++;
+        renderReadStatus();
+        if (ask && s.pos < s.list.length) {
+          await sleep(READ_GAP); // (paced: the next may be another request)
+          if (!alive()) return;
+        }
       }
-      show(x);
-      s.pos++;
-      renderReadStatus();
-      if (ask && s.pos < s.list.length) {
-        await sleep(READ_GAP); // (paced: the next may be another request)
-        if (!alive()) return;
-      }
+    } finally {
+      addThreadPaths(paths); // (one write for the batch, however it ended)
     }
     if (readAbort === ctl) readAbort = null;
     s.running = false;
