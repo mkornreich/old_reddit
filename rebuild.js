@@ -1827,7 +1827,7 @@
     packagedMp4, stickiesFromHtml, railFromHtml, buildRailSidebar, buildAgeGate, userHoverFromHtml, subHoverFromHtml, parseCount,
     voteState, midcolHtml, actionButtonsHtml, editorHtml, mdPreview, buildMessage, buildMessagesPage, messageTabmenuHtml, messagePostPath,
     commentBlock, linkifyEmails, canonicalThreadPath, searchPostsFromHtml, htmlSearchPath, postPeekParts, postPeekHtml,
-    postFromOldThing, oldListingPath, expandCommentMedia, buildReadPage,
+    postFromOldThing, oldListingPath, expandCommentMedia, buildReadPage, capRecords, collapsedIds,
   };
 
   // ---------- runtime driver -------------------------------------------
@@ -1982,6 +1982,20 @@
   function putRecord(key, id, value, cap) {
     putRecords(key, { [id]: value }, cap);
   }
+  // A record entry's time (unix s): the entry itself, or its t. None: 0.
+  function recordTime(v) {
+    return typeof v === "number" ? v : v && typeof v === "object" && typeof v.t === "number" ? v.t : 0;
+  }
+  // Trim a record map to its `cap` newest entries, by each entry's own time. Not by the map's
+  // order: Chromium's storage hands a map back with its keys sorted (Firefox keeps the order they
+  // were written in), so the first keys there are the lowest ids (the oldest posts), not the
+  // entries written longest ago. Entries without a time go first, in the order they come.
+  function capRecords(m, cap) {
+    const keys = Object.keys(m);
+    if (keys.length <= cap) return;
+    keys.map((k, i) => [k, recordTime(m[k]), i]).sort((a, b) => a[1] - b[1] || a[2] - b[2])
+      .slice(0, keys.length - cap).forEach(([k]) => delete m[k]);
+  }
   // Several entries of one record map at once: one read and one write of the map, not one each.
   function putRecords(key, entries, cap) {
     const ids = Object.keys(entries);
@@ -1993,8 +2007,7 @@
       const cur = await areaOf(here).get({ [key]: null }).catch(() => ({}));
       const m = Object.assign({}, (cur && cur[key]) || {});
       put(m);
-      const keys = Object.keys(m);
-      if (cap && keys.length > cap) keys.slice(0, keys.length - cap).forEach((k) => delete m[k]);
+      if (cap) capRecords(m, cap);
       act[here][key] = m;
       await areaOf(here).set({ [key]: m });
       for (const there of ["local", "kept", "session"]) {
@@ -2011,9 +2024,8 @@
     }).catch(() => {});
   }
   // Give threadVisits records their thread's address (p: see threadPathOf) where they have none:
-  // paths is t3 → p. In place, unlike putRecords, which moves an entry to the end of the map: an
-  // entry keeps its place, so THREAD_VISITS_CAP still forgets threads in the order they were
-  // read. A record that's gone, or has p already (opened again since), is left as it is.
+  // paths is t3 → p. Only p is added: the record's time (t, what THREAD_VISITS_CAP goes by) and
+  // count stay. A record that's gone, or has p already (opened again since), is left as it is.
   function addThreadPaths(paths) {
     const ids = Object.keys(paths);
     if (!ids.length) return;
@@ -4161,21 +4173,27 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     putRecords("seenPosts", batch, SEEN_CAP); // (logged out: this session only, unless kept)
   }
 
+  // collapsedComments[t3]: { t: when last changed (unix s, for the cap), ids: the comments you
+  // folded }. Before v3.17.53 just the ids (no time: those go first when the cap is reached).
+  function collapsedIds(v) {
+    const ids = Array.isArray(v) ? v : v && Array.isArray(v.ids) ? v.ids : [];
+    return ids.filter((x) => typeof x === "string");
+  }
   function persistCollapse(thing, collapsed) {
     const k = postKey();
     const id = thing.getAttribute("data-fullname");
     if (!k || !id) return;
     if (!dataCache.collapsedComments) dataCache.collapsedComments = {};
-    let arr = dataCache.collapsedComments[k] || [];
+    let arr = collapsedIds(dataCache.collapsedComments[k]);
     if (collapsed) { if (arr.indexOf(id) < 0) arr = arr.concat(id); }
     else arr = arr.filter((x) => x !== id);
-    putRecord("collapsedComments", k, arr.length ? arr : undefined, 400);
+    putRecord("collapsedComments", k, arr.length ? { t: Math.floor(nowMsNow() / 1000), ids: arr } : undefined, 400);
   }
   function applyCollapsedState() {
     const k = postKey();
     if (!k || !dataCache.collapsedComments) return;
-    const arr = dataCache.collapsedComments[k];
-    if (!arr || !arr.length) return;
+    const arr = collapsedIds(dataCache.collapsedComments[k]);
+    if (!arr.length) return;
     arr.forEach((id) => {
       const thing = document.getElementById("thing_" + id);
       if (thing && thing.classList.contains("comment") && !thing.classList.contains("collapsed")) {
