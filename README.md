@@ -40,7 +40,10 @@ What it does:
   first, each with its "N new". "untrack" drops one until you open it again. Logged out, the
   threads are checked 20 at a time, about one a second ("check 20 more" for the next ones; Esc
   or "stop" ends a batch), stopping early rather than use up Reddit's limit for the minute; a
-  box at the bottom shows how far it has got.
+  box at the bottom shows how far it has got. Each check is one request, at the thread's full
+  address as recorded when you opened it (a thread opened with an older version of the add-on
+  takes two the first time it's checked: Reddit redirects its short address, and the check
+  then records the full one).
 - **User tags & hover cards** — colored labels on users; hover a name or subreddit
   for a quick info card. On a subreddit (or a combined `r/a+b`), hover its name at the
   top to make the sort you're looking at its default ("make **top (past week)** the
