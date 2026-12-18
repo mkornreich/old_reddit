@@ -257,16 +257,20 @@ attributes) and maps it onto the JSON shape the renderer expects.
   filter, stickies on top), the front page, r/popular, user profiles, and comment threads
   (including "load more comments") all rebuild without an account, and v.redd.it
   videos play inline with sound. The sidebar shows new Reddit's community widgets
-  (rules, bookmarks, …) rather than old Reddit's sidebar text, and stickies show
-  without a post time or author. User profiles work too (overview, submitted and
-  comments, every sort, with karma and cake day in the sidebar). Search works too
+  (rules, bookmarks, …) rather than old Reddit's sidebar text. Stickies get their post
+  time and author from their own thread page (one small request each, remembered until the
+  browser closes, and skipped when Reddit's rate limit is close). User profiles work
+  too (overview, submitted and comments, every sort, with karma and cake day in the
+  sidebar). Search works too
   (every sort and time filter, a subreddit's own search), read from new Reddit's
   search results: they don't say what kind of post each one is, so every title opens
   its thread, there's no `(domain)`, and posts without a picture get no thumbnail;
   Reddit leaves NSFW posts out of logged-out search. Combined `r/a+b` listings work
   too, with infinite scroll, read from the old-reddit page Reddit still serves for
   them (a text post's text, a gallery or a video loads when you open its preview).
-  Wiki pages, a profile's private tabs (saved, upvoted…) and custom feeds (`/user/…/m/…`
+  Reddit has started sometimes refusing multi-reddits logged out ("You've been blocked by network
+  security", even without the add-on); then Reddit's error page stays, with a band on top
+  linking each subreddit. Wiki pages, a profile's private tabs (saved, upvoted…) and custom feeds (`/user/…/m/…`
   multireddits) have no logged-out data source, so those fall back to normal
   Reddit. Adult (NSFW) communities and posts first show
   old reddit's "over 18?" page: one click on **continue**, remembered on that device. Anything that fails **falls back** to letting

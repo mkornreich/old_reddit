@@ -349,14 +349,15 @@ function requestViaPopup(platform) {
 }
 
 // The record keys the content script may keep in storage.session (see "orr-session" below).
-const SESSION_KEY_RE = /^(threadVisits|visitedPosts|subVisits|seenPosts|collapsedComments|commentSorts|recentSubs|over18|rl429|rl429site|orrSubThemeIdx|orrSubTheme:[^\s]{1,100})$/;
+const SESSION_KEY_RE = /^(threadVisits|visitedPosts|subVisits|seenPosts|collapsedComments|commentSorts|recentSubs|over18|rl429|rl429site|stickyTimes|orrSubThemeIdx|orrSubTheme:[^\s]{1,100})$/;
 if (api.runtime && api.runtime.onMessage) {
   api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg) return;
     // The browser session's memory (storage.session: gone when the browser closes) for the
     // content script, which Firefox gives no storage.session: what rebuild.js writes down
     // while you're logged out (threads and posts opened, collapsed comments, recent subs,
-    // comment sorts, subreddit looks, the over-18 answer, a rate-limit cooldown). Those
+    // comment sorts, subreddit looks, the over-18 answer, a rate-limit cooldown, stickies'
+    // authors and post times). Those
     // record keys only.
     if (msg.type === "orr-session") {
       const area = api.storage && api.storage.session;
