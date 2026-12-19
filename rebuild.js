@@ -843,6 +843,13 @@
     opts = opts || {};
     const d = (json && json.data) || {};
     const contentHtml = d.content_html || (d.content_md ? "<pre>" + esc(d.content_md) + "</pre>" : "<p>(this wiki page is empty)</p>");
+    // who changed it last and when (the JSON's revision_by / revision_date; logged out, the
+    // "Last revised by" line under Reddit's own page: wikiFromHtml)
+    const by = d.revision_by && d.revision_by.data && d.revision_by.data.name;
+    const revised = by || d.revision_date
+      ? `<div class="orr-wiki-revised">revision by ${by && /^[\w-]+$/.test(by) ? `<a class="author" href="/user/${esc(by)}/">${esc(by)}</a>` : "[unknown]"}` +
+        `${d.revision_date ? " " + timeHtml(d.revision_date, opts.nowMs) : ""}</div>`
+      : "";
     const sub = route.sub;
     const pageName = sub ? "r/" + sub : "reddit.com";
     const homeBase = sub ? "/r/" + sub : "";
@@ -855,7 +862,7 @@
       `<div class="side" role="complementary">${sideSearchHtml(headerRoute)}</div>` +
       `<a name="content"></a><div class="content" role="main">` +
       `<div id="siteTable" class="sitetable"><div class="wiki-page-content"><h1 class="wiki-page-title">${esc(route.page.replace(/_/g, " "))}</h1>` +
-      `<div class="usertext-body"><div class="md">${contentHtml}</div></div></div></div></div>`;
+      `<div class="usertext-body"><div class="md">${contentHtml}</div></div>${revised}</div></div></div>`;
     return { className: "wiki-page", inner };
   }
 
@@ -1827,7 +1834,7 @@
     packagedMp4, stickiesFromHtml, railFromHtml, buildRailSidebar, buildAgeGate, userHoverFromHtml, subHoverFromHtml, parseCount,
     voteState, midcolHtml, actionButtonsHtml, editorHtml, mdPreview, buildMessage, buildMessagesPage, messageTabmenuHtml, messagePostPath,
     commentBlock, linkifyEmails, canonicalThreadPath, searchPostsFromHtml, htmlSearchPath, postPeekParts, postPeekHtml,
-    postFromOldThing, oldListingPath, expandCommentMedia, buildReadPage, capRecords, collapsedIds,
+    postFromOldThing, oldListingPath, expandCommentMedia, buildReadPage, capRecords, collapsedIds, wikiFromHtml,
   };
 
   // ---------- runtime driver -------------------------------------------
@@ -2596,6 +2603,7 @@
 .orr-poll-mine { border-color:#5f99cf; }
 .orr-poll-you { color:#369; font-size:x-small; }
 .orr-poll-meta { color:#888; margin-top:3px; }
+.orr-wiki-revised { color:#888; font-size:x-small; margin-top:2em; }
 /* Reddit's scripts add Google's reCAPTCHA badge for logged-out visitors; on the rebuilt page it just covers our corner buttons */
 html.orr-rebuilt .grecaptcha-badge { visibility:hidden !important; }
 /* …and Google's "Sign in to Reddit with Google" prompt (One Tap): never on old reddit, and
@@ -6863,6 +6871,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   const MD_DROP = { SCRIPT: 1, STYLE: 1, TEMPLATE: 1, IFRAME: 1, EMBED: 1, SVG: 1, BUTTON: 1, INPUT: 1, FORM: 1, TEXTAREA: 1, SELECT: 1, NOSCRIPT: 1, LINK: 1, META: 1, "FACEPLATE-SCREEN-READER-CONTENT": 1 };
   const MD_VOID = { BR: 1, HR: 1, IMG: 1 };
   // opts.headingsAsStrong: render h1/h2 as bold text (sidebar widgets title every rule with an h2)
+  // opts.wikiIds: keep a wiki's heading ids (wiki_…), what its own #wiki_… links go to
   function cleanMd(node, opts) {
     let out = "";
     if (!node) return out;
@@ -6902,6 +6911,9 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       } else if (tag === "OL") {
         const st = n.getAttribute("start");
         if (st && /^\d+$/.test(st)) attrs += ` start="${st}"`;
+      } else if (opts && opts.wikiIds && /^H[1-6]$/.test(tag)) {
+        const id = n.getAttribute("id") || "";
+        if (/^wiki_[\w.-]{1,200}$/.test(id)) attrs += ` id="${esc(id)}"`; // (only wiki_…: never one of the page's own)
       }
       const t = tag.toLowerCase();
       out += MD_VOID[tag] ? `<${t}${attrs}>` : `<${t}${attrs}>${cleanMd(n, opts)}</${t}>`;
@@ -7274,6 +7286,27 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       }
       return Promise.race([p, sleep(STICKY_WAIT).then(() => null)]).then(put);
     })));
+  }
+
+  // A wiki page from Reddit's own page for it (logged out, its .json is refused). That page
+  // carries the wiki the way old reddit rendered it, <div class="md wiki"> with its wiki_ heading
+  // ids, and under it "Last revised by <a href=/user/…> <faceplate-timeago ts>" (seen
+  // 2026-12-19, r/zlibrary/wiki/index/access). → the JSON's shape ({ data: { content_html,
+  // revision_by, revision_date } }), or null: no wiki on the page (Reddit's page says why).
+  function wikiFromHtml(doc) {
+    const md = doc.querySelector("div.md.wiki");
+    if (!md) return null;
+    const d = { content_html: cleanMd(md, { wikiIds: true }) };
+    const rev = Array.from(doc.querySelectorAll("span")).find((el) => /^\s*Last revised by\b/.test(el.textContent || ""));
+    if (rev) {
+      const a = rev.querySelector("a[href^='/user/']");
+      const name = a ? (a.textContent || "").trim() : "";
+      if (/^[\w-]{1,40}$/.test(name)) d.revision_by = { kind: "t2", data: { name } };
+      const ts = rev.querySelector("faceplate-timeago[ts]");
+      const t = ts ? isoToUtc(ts.getAttribute("ts")) : 0;
+      if (t) d.revision_date = t;
+    }
+    return { kind: "wikipage", data: d };
   }
 
   // A subreddit's right-rail partial → { name, prefixedName, description,
@@ -8801,7 +8834,10 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     );
   }
 
+  let shownKey = "", shownHash = ""; // the page loaded (path + query) and the spot on it (#…): see popstate
   function loadPage(url, firstLoad) {
+    shownKey = url.pathname + url.search;
+    shownHash = url.hash || "";
     // Starting any navigation: stop the previous page's auto-load retry timers,
     // observers, and sentinel up front — otherwise a pending backoff retry could
     // fire after we've moved on and refetch the old page into the new/error DOM.
@@ -9097,21 +9133,49 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     let json;
     try {
       const base = route.sub ? "/r/" + route.sub + "/wiki/" + route.page : "/wiki/" + route.page;
-      const res = await redditFetch(location.origin + base + ".json?raw_json=1");
-      if (!res.ok) { const e = new Error("HTTP " + res.status); e.status = res.status; throw e; }
-      json = await res.json();
+      // Logged out the .json is refused: Reddit's own page for the wiki has it (wikiFromHtml).
+      // Also when the old site's minute is spent (429) or it hiccups.
+      const fromPage = async () => {
+        const w = wikiFromHtml(await fetchHtmlDoc(base.replace(/\/+$/, "") + "/"));
+        if (!w) { const e = new Error("no wiki on Reddit's page"); e.status = 404; throw e; } // (missing, private: Reddit's page says so)
+        return w;
+      };
+      if (noJson()) json = await fromPage();
+      else {
+        const res = await redditFetch(location.origin + base + ".json?raw_json=1").catch(() => null);
+        if (isJsonBlock(res)) { jsonBlocked = true; json = await fromPage(); }
+        else if (!res || isTransient(res.status)) json = await fromPage();
+        else {
+          if (!res.ok) { const e = new Error("HTTP " + res.status); e.status = res.status; throw e; }
+          json = await res.json();
+        }
+      }
     } catch (err) {
       if (watchdog) clearTimeout(watchdog);
+      if (shownKey !== url.pathname + url.search) return; // (another page was asked for meanwhile)
       if (firstLoad) fallBack("couldn't load the wiki page", err); else failNav(url, err.status || 0);
       return;
     }
     if (watchdog) clearTimeout(watchdog);
+    if (shownKey !== url.pathname + url.search) return; // another page was asked for meanwhile: it shows, not this one
     await ensureCss();
     active = true; // before replaceBody(): see loadListing's comment on why
+    const restoring = pendingScrollRestore != null; // (Back/Forward: where you were wins)
     replaceBody(buildWikiPage(route, json, { me: meCached }), (route.sub ? "r/" + route.sub : "reddit") + " wiki — old reddit");
     unhideGuard();
     patchHeader();
     if (route.sub) loadSidebar({ scope: "sub", sub: route.sub });
+    // an address with a heading in it (#wiki_…): the browser looked for it before the page was here
+    const t = !restoring && location.hash && hashTarget(location.hash);
+    if (t) setTimeout(() => t.scrollIntoView(), 0);
+  }
+  // The element a #… in the address names, on the page's own content only (never our header or
+  // sidebar), or null.
+  function hashTarget(hash) {
+    let id = "";
+    try { id = decodeURIComponent(String(hash || "").replace(/^#/, "")); } catch (e) { return null; }
+    const el = id && id !== "orr-native" ? document.getElementById(id) : null;
+    return el && el.closest(".content") ? el : null;
   }
 
   // Expand a "load more comments" stub via the morechildren API, re-nesting the
@@ -10762,9 +10826,19 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         if (!isRebuiltRoute(url)) return;
         e.preventDefault();
         e.stopPropagation();
+        // A spot on this same page (a wiki's links to its own headings, written as the page's
+        // full address): go there, without loading the page again.
+        if (url.hash && url.search === location.search && url.pathname.replace(/\/+$/, "") === location.pathname.replace(/\/+$/, "")) {
+          scrollPositions[scrollKey() + location.hash] = window.scrollY; // (for Back: see popstate)
+          history.pushState(visitState(), "", location.pathname + location.search + url.hash);
+          shownHash = url.hash;
+          const t = hashTarget(url.hash);
+          if (t) t.scrollIntoView();
+          return;
+        }
         scrollPositions[scrollKey()] = window.scrollY; // remember where we were
         historyNavKey = null;
-        history.pushState(visitState(), "", url.pathname + url.search);
+        history.pushState(visitState(), "", url.pathname + url.search + url.hash);
         window.scrollTo(0, 0);
         loadPage(url, false);
       },
@@ -10813,6 +10887,15 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       landedOnEntry(e.state); // (the entry's state as you left it, whatever Reddit's router does next)
       if (!active) return;
       const url = new URL(location.href);
+      // Back/Forward between spots on the page that's showing (#… only): no new load, just there.
+      if (url.pathname + url.search === shownKey && (url.hash || shownHash) && url.hash !== shownHash) {
+        const y = scrollPositions[shownKey + url.hash];
+        shownHash = url.hash;
+        const t = y == null && hashTarget(url.hash);
+        if (t) t.scrollIntoView();
+        else window.scrollTo(0, y || 0);
+        return;
+      }
       if (isRebuiltRoute(url)) {
         pendingScrollRestore = scrollPositions[scrollKey()] != null ? scrollPositions[scrollKey()] : 0;
         historyNavKey = scrollKey(); // put back the pages infinite scroll had added here
