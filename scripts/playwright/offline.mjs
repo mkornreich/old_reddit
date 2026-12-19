@@ -876,6 +876,39 @@ const capped = await page.evaluate(() => {
 check("record maps keep their newest entries by each one's time, not their key order; collapsed comments read both shapes",
   capped.threads.join() === "t3_a1,t3_a2,t3_a5" && capped.seen.join() === "t3_b1,t3_b2,t3_b3" && capped.coll.join() === "t3_c2,t3_c3,t3_c4" &&
   JSON.stringify(capped.ids) === JSON.stringify([["t1_a", "t1_b"], ["t1_c"], [], []]), JSON.stringify(capped));
+// Logged out, a wiki page comes from Reddit's own page for it (the .json is refused): its
+// <div class="md wiki"> as old reddit rendered it, wiki_ heading ids kept (its #wiki_… links go
+// there), and "Last revised by" under it (markup as seen on r/zlibrary/wiki/index/access, 2026-12-19).
+const wiki = await page.evaluate(() => {
+  const R = globalThis.ORR_REBUILD;
+  const html = `<div class="flex flex-col gap-md"><shreddit-title title="r/orrtest Guide"></shreddit-title><div id="subreddit-wiki-header"><a href="/r/orrtest">r/orrtest</a></div>
+    <div><div class="rounded-2"></div><!-- SC_OFF --><div class="md wiki"><h1 id="wiki_first_part">First part</h1>
+    <p>Some text with <a href="https://www.reddit.com/r/orrtest/wiki/index/access/#wiki_second_part" rel="nofollow">a link down</a>, <a href="javascript:alert(1)">a bad one</a>
+    and <a href="https://example.com/" rel="nofollow noopener" target="_blank">an outside one</a>.</p>
+    <h2 id="wiki_second.27s_part">Second's part</h2><img src="x" onerror="alert(1)"><script>alert(1)</script><h3 id="header">not a wiki id</h3>
+    <table><tr><td align="center">cell</td></tr></table><ol start="3"><li>three</li></ol></div><!-- SC_ON --> <script nonce="" src="https://embed.reddit.com/widgets.js" defer=""></script>
+    <hr class="my-lg"><span class="text-neutral-content-weak font-semibold">
+    Last revised by <a rpl="" class="x" href="/user/some_mod/">some_mod</a>
+    <faceplate-timeago ts="2026-11-12T17:09:59.000000+0000"><time datetime="2026-11-12T17:09:59.000Z">1 month ago</time></faceplate-timeago></span></div></div>`;
+  const j = R.wikiFromHtml(R.parseHtmlDoc(html));
+  const none = R.wikiFromHtml(R.parseHtmlDoc("<div><p>This wiki page is private</p></div>"));
+  const built = R.buildWikiPage({ scope: "wiki", sub: "orrtest", page: "index/access", basePath: "/r/orrtest/wiki/index/access/" }, j, {});
+  const w = document.createElement("div"); w.innerHTML = built.inner;
+  const md = w.querySelector(".wiki-page-content .md");
+  return { d: j && Object.assign({}, j.data, { content_html: undefined }), none,
+    ids: Array.from(md.querySelectorAll("h1,h2,h3"), (h) => h.tagName + "#" + (h.id || "")),
+    links: Array.from(md.querySelectorAll("a"), (a) => a.getAttribute("href")), imgs: md.querySelectorAll("img").length, scripts: w.querySelectorAll("script").length,
+    td: (md.querySelector("td") || {}).outerHTML || "", ol: (md.querySelector("ol") || {}).outerHTML || "",
+    revised: (w.querySelector(".orr-wiki-revised") || {}).textContent || "", by: (w.querySelector(".orr-wiki-revised a.author") || {}).outerHTML || "",
+    plain: R.cleanMd(R.parseHtmlDoc('<div><h1 id="wiki_x">x</h1></div>').body.firstChild) };
+});
+check("logged out: a wiki page from Reddit's own page — its content with the wiki_ heading ids, nothing unsafe, \"revision by\" whom and when; no wiki on the page: null",
+  wiki.d && wiki.d.revision_by && wiki.d.revision_by.data.name === "some_mod" && wiki.d.revision_date === Date.parse("2026-11-12T17:09:59Z") / 1000 && wiki.none === null &&
+  wiki.ids.join() === "H1#wiki_first_part,H2#wiki_second.27s_part,H3#" &&
+  JSON.stringify(wiki.links) === JSON.stringify(["https://www.reddit.com/r/orrtest/wiki/index/access/#wiki_second_part", null, "https://example.com/"]) &&
+  wiki.imgs === 0 && wiki.scripts === 0 && wiki.td === '<td align="center">cell</td>' && wiki.ol === '<ol start="3"><li>three</li></ol>' &&
+  /^revision by some_mod \d+ months? ago$/.test(wiki.revised) && wiki.by === '<a class="author" href="/user/some_mod/">some_mod</a>' &&
+  wiki.plain === "<h1>x</h1>", JSON.stringify(wiki));
 console.log(fail ? `\n${fail} FAILED` : "\nALL PASS");
 await browser.close();
 process.exit(fail ? 1 : 0);
