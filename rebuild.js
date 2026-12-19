@@ -8509,8 +8509,6 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     // when your previous visit to this subreddit ended (0 = first): "since last visit" on top
     const since = arriving ? (tracked && Number((dataCache.subVisits || {})[subKey])) || 0 : visitsOf("orrVisits")[subKey] || 0;
     if (arriving) startVisit("orrVisits", subKey, since);
-    // subVisits[sub]: when you last looked at its listing (unix s) — where this visit ends, so far
-    if (tracked) putRecord("subVisits", subKey, Math.floor(nowMsNow() / 1000), 500);
     params.lastVisit = tracked ? since : 0;
     // A visit to this listing (any listing; its sort tabs, its threads and Back again are one
     // visit), for "Hide posts you've seen": posts seen before it started are hidden, ones seen
@@ -8561,6 +8559,11 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       } else failNav(url, lastStatus);
       return;
     }
+    // subVisits[sub]: when you last looked at its listing (unix s) — where this visit ends, so far.
+    // Only once the listing has come. Reddit's browser check loads a page twice (the first copy
+    // goes to ?solution=…&js_challenge=1 and back): written as the first copy started, it was
+    // the second copy's previous visit, and "since last visit" said a second ago.
+    if (tracked) putRecord("subVisits", subKey, Math.floor(nowMsNow() / 1000), 500);
     await ensureCss();
     if (json.orr_adult && !(await over18Confirmed())) {
       // logged-out adult community: old reddit's one-click "over 18?" gate first
