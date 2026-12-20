@@ -1,6 +1,6 @@
 {
   "name": "classic-layout-for-reddit",
-  "version": "3.17.56",
+  "version": "3.17.57",
   "description": "Browser extension that rebuilds Reddit into its classic (old) layout.",
   "private": true,
   "scripts": {
