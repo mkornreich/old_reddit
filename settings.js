@@ -17,6 +17,7 @@
     highContrast: "highContrast", dyslexia: "dyslexiaFont", hoverPreview: "hoverPreview",
     expandImages: "expandImages", fixedThumbnails: "fixedThumbnails", foldReadComments: "foldReadComments",
     trackRecentSubs: "trackRecentSubs", subredditStyle: "subredditStyle", keepReadData: "keepReadData", hideSeen: "hideSeen",
+    removeSearchLinks: "removeSearchLinks",
   };
 
   // Filter lists / advanced (options page only).

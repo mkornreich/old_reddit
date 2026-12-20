@@ -35,6 +35,11 @@ What it does:
   you saw in it (or any listing) on an earlier visit, so checking a subreddit each day shows
   what's new; a post you opened that has new comments stays. With **Hide already-read
   posts**, the threads you opened go too.
+- **No added search links** *(Options, on by default)* — Reddit turns some phrases in
+  comments and posts into links to a Reddit search for them, links the author never wrote.
+  They're plain text here. Switch **Remove Reddit's added search links** off to get them back;
+  either way they keep Reddit's `<search-telemetry-tracker>` wrapper, so other add-ons that
+  look for it (such as Reddit AI Link Remover) still find them.
 - **Read threads with new comments** — **read** in the top bar lists the threads you opened
   in the last 7 days that have new comments since, from every subreddit, most recently read
   first, each with its "N new". "untrack" drops one until you open it again. Logged out, the
@@ -328,6 +333,7 @@ Click the toolbar button (or open the add-on's preferences in `about:addons`):
 - **Infinite scroll for comments** — auto-load "load more comments" in a thread (on by default).
 - **Filters** *(Options page)* — hide posts by subreddit / user / domain / title keyword.
 - **Hide posts you've seen** *(Options page)* — leave out posts seen in a listing on an earlier visit (off by default).
+- **Remove Reddit's added search links** *(Options page)* — the links Reddit adds to phrases in comments and posts become plain text (on by default).
 
 Keyboard nav, comment collapse, hover cards, user tags, back-to-top and inline
 expandos are always on. All settings live in `storage.local`.

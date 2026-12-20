@@ -1835,6 +1835,7 @@
     voteState, midcolHtml, actionButtonsHtml, editorHtml, mdPreview, buildMessage, buildMessagesPage, messageTabmenuHtml, messagePostPath,
     commentBlock, linkifyEmails, canonicalThreadPath, searchPostsFromHtml, htmlSearchPath, postPeekParts, postPeekHtml,
     postFromOldThing, oldListingPath, expandCommentMedia, buildReadPage, capRecords, collapsedIds, wikiFromHtml,
+    plainSearchTerms, fixBodyLinks, setPlainSearchTerms: (on) => { plainSearchTermsOn = on; },
   };
 
   // ---------- runtime driver -------------------------------------------
@@ -2548,6 +2549,7 @@
   let subStyleOn = true; // Options → "Subreddit styles" (old reddit's "allow subreddits to show me custom themes")
   // issue #6 toggles (set from prefs in start())
   let autoplayOn = false, hideReadOn = false, hideSeenOn = false, autoCollapseBotsOn = false, nightAutoOn = false;
+  let plainSearchTermsOn = true; // "Remove Reddit's added search links" (plainSearchTerms)
   let foldReadCommentsOn = false, trackRecentSubsOn = true, keepReadOn = false;
   let dataCache = { filters: { subreddits: [], users: [], domains: [], keywords: [], flairs: [] }, userTags: {}, threadVisits: {} };
   const enhanceCache = new Map();
@@ -5876,7 +5878,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       expando.innerHTML = ex ? ex.html : '<div class="orr-lazy-msg">nothing more to show</div>';
       const btn = thing.querySelector(":scope > .entry .expando-button");
       if (btn && ex) btn.className = "expando-button " + (btn.classList.contains("collapsed") ? "collapsed " : "expanded ") + ex.type;
-      linkifyEmails(expando);
+      fixBodyLinks(expando);
       inlineImages(expando);
       wireRedditVideos(expando);
       enhanceVideoControls(expando);
@@ -5899,7 +5901,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       if (!d || !d.selftext_html || !expando.isConnected || expando.querySelector(".orr-post-text")) return;
       expando.insertAdjacentHTML("beforeend", selfTextBox(d.selftext_html, "orr-post-text"));
       const box = expando.lastElementChild;
-      linkifyEmails(box);
+      fixBodyLinks(box);
       inlineImages(box);
     }, () => thing.setAttribute("data-orr-textcheck", "1")); // (try again next time it opens)
   }
@@ -6332,7 +6334,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (!document.querySelector(".commentarea")) return;
     mountApps(scope || document); // (the post's app, if it is one)
     fillShownLazy(scope || document); // (…or an app post from the JSON, whose app comes from the page)
-    linkifyEmails(scope || document);
+    fixBodyLinks(scope || document);
     applyLoginState(scope || document);
     markOP();
     addParentLinks();
@@ -6678,14 +6680,14 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     wireEmbedGates(document);
     if (document.querySelector(".commentarea")) rememberVisit();
     observeMores();
-    linkifyEmails(document);
+    fixBodyLinks(document);
     applyLoginState(document);
     fetchMe().then(() => { applyLoginState(document); moveOldRecords(); });
     schedulePinchBar(); // (a new body: redraw the pinch-zoom scrollbar if zoomed in)
   }
   function enhanceNewItems(scope) {
     mountApps(scope || document);
-    linkifyEmails(scope || document);
+    fixBodyLinks(scope || document);
     applyLoginState(scope || document);
     markShownRead(scope || document); // (inbox pages only)
     markVisited(scope || document);
@@ -6892,6 +6894,18 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         return;
       }
       if (tag === "FACEPLATE-TRACKER" && n.getAttribute("source") === "shreddit_read_mod_comment") return; // (that bar)
+      // The search links Reddit adds to phrases in a text (see plainSearchTerms) come wrapped in
+      // <search-telemetry-tracker> elements. Kept, with only the attributes that say what they
+      // are (not their tracking data), so other add-ons and filters that look for them find them.
+      if (tag === "SEARCH-TELEMETRY-TRACKER") {
+        let ta = "";
+        ["view-events", "click-events"].forEach((k) => {
+          const v = n.getAttribute(k);
+          if (v && /^[\w./-]{1,100}$/.test(v)) ta += ` ${k}="${esc(v)}"`;
+        });
+        out += `<search-telemetry-tracker${ta}>${cleanMd(n, opts)}</search-telemetry-tracker>`;
+        return;
+      }
       if (opts && opts.headingsAsStrong && (tag === "H1" || tag === "H2")) tag = "STRONG";
       if (!MD_KEEP[tag]) { out += cleanMd(n, opts); return; } // unknown wrapper → keep its contents
       let attrs = "";
@@ -6919,6 +6933,38 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       out += MD_VOID[tag] ? `<${t}${attrs}>` : `<${t}${attrs}>${cleanMd(n, opts)}</${t}>`;
     });
     return out;
+  }
+
+  // Reddit turns some phrases in comments and posts into links to a Reddit search for them
+  // ("/search/?q=…"), links the author never wrote. Each sits in a <search-telemetry-tracker
+  // view-events="post_detail/view/highlight">. With "Remove Reddit's added search links" on (the
+  // default) the link becomes plain text; the wrapper stays. The address is kept on the text, so
+  // switching the option off puts the links back.
+  const SEARCH_TERM_SEL = 'search-telemetry-tracker[view-events="post_detail/view/highlight"]';
+  function plainSearchTerms(scope) {
+    const root = scope && scope.querySelectorAll ? scope : document;
+    if (plainSearchTermsOn) {
+      root.querySelectorAll(SEARCH_TERM_SEL + " a[href]").forEach((a) => {
+        if (!a.closest(".md")) return;
+        const s = document.createElement("span");
+        s.className = "orr-search-term";
+        s.setAttribute("data-orr-href", a.getAttribute("href"));
+        s.textContent = a.textContent;
+        a.replaceWith(s);
+      });
+    } else {
+      root.querySelectorAll(SEARCH_TERM_SEL + " span.orr-search-term[data-orr-href]").forEach((s) => {
+        const a = document.createElement("a");
+        a.setAttribute("href", s.getAttribute("data-orr-href"));
+        a.textContent = s.textContent;
+        s.replaceWith(a);
+      });
+    }
+  }
+  // A post or comment text just went on the page: Reddit's added search links, then email addresses.
+  function fixBodyLinks(scope) {
+    plainSearchTerms(scope);
+    linkifyEmails(scope);
   }
 
   // An email link: mailto: plus an address (no other scheme, no markup characters).
@@ -8166,7 +8212,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const old = await oldP;
     if (old && side && side.isConnected) {
       side.insertAdjacentHTML("beforeend", buildOldSidebar(old, v && v.about));
-      linkifyEmails(side);
+      fixBodyLinks(side);
       const pn = document.querySelector("#header .pagename a");
       if (pn && pn.textContent.toLowerCase() === old.name.toLowerCase()) pn.textContent = old.name; // its own capitals
       applyOldSubLook(old);
@@ -8178,7 +8224,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       const rail = await fetchRail(sub); // logged out: about.json is blocked (or the old site's minute is spent)
       if (rail) html = buildRailSidebar(rail);
     }
-    if (html && side && side.isConnected) { side.insertAdjacentHTML("beforeend", html); linkifyEmails(side); }
+    if (html && side && side.isConnected) { side.insertAdjacentHTML("beforeend", html); fixBodyLinks(side); }
   }
 
   // ---- a subreddit's own look: old reddit's page for it, its stylesheet, its header ----
@@ -10290,7 +10336,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (form.classList.contains("orr-bigedit")) toggleBigEditor(form);
     form.remove();
     const thing = document.getElementById("thing_" + name);
-    if (thing) { inlineImages(thing); linkifyEmails(thing); flash(thing); }
+    if (thing) { inlineImages(thing); fixBodyLinks(thing); flash(thing); }
   }
 
   // ---- subreddits you can't comment in (banned, or approved users only) ----
@@ -11130,6 +11176,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     autoplayOn = prefs.autoplayMedia === true;
     hideReadOn = prefs.hideRead === true;
     hideSeenOn = prefs.hideSeen === true;
+    plainSearchTermsOn = prefs.removeSearchLinks !== false;
     autoCollapseBotsOn = prefs.autoCollapseBots === true;
     foldReadCommentsOn = prefs.foldReadComments === true;
     keepReadOn = prefs.keepReadData === true;
@@ -11208,6 +11255,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         document.querySelectorAll(".orr-video-wrap video, video.orr-directvideo").forEach((v) => { v.loop = videoLoopOn; if (v._orrPaintLoop) v._orrPaintLoop(); });
       }
       if (changes.hoverPreview) { hoverPreviewOn = changes.hoverPreview.newValue !== false; if (!hoverPreviewOn) hideHoverImg(); }
+      if (changes.removeSearchLinks && active) { plainSearchTermsOn = changes.removeSearchLinks.newValue !== false; plainSearchTerms(document); }
       if (changes.ui && active) {
         const u = changes.ui.newValue || {};
         dataCache.ui = u;
