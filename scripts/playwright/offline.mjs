@@ -909,6 +909,34 @@ check("logged out: a wiki page from Reddit's own page — its content with the w
   wiki.imgs === 0 && wiki.scripts === 0 && wiki.td === '<td align="center">cell</td>' && wiki.ol === '<ol start="3"><li>three</li></ol>' &&
   /^revision by some_mod \d+ months? ago$/.test(wiki.revised) && wiki.by === '<a class="author" href="/user/some_mod/">some_mod</a>' &&
   wiki.plain === "<h1>x</h1>", JSON.stringify(wiki));
+// Reddit's added search links (markup from r/NoStupidQuestions, 2026-12-20): a phrase in a comment
+// linked to a Reddit search, inside <search-telemetry-tracker view-events="post_detail/view/highlight">.
+// cleanMd keeps both wrappers with only their view-events / click-events (not the tracking data);
+// with the option on (the default) the link becomes plain text inside them, and comes back when it's
+// switched off. A link the author wrote, even to a search, is left alone.
+const terms = await page.evaluate(() => {
+  const R = globalThis.ORR_REBUILD;
+  const html = `<div id="x"><p>She is <search-telemetry-tracker data-faceplate-tracking-context="{&quot;action_info&quot;:{&quot;reason&quot;:&quot;SEARCH_KEYWORD&quot;}}" view-events="post_detail/view/highlight"><!-- c --><search-telemetry-tracker data-faceplate-tracking-context="{&quot;search&quot;:{&quot;query&quot;:&quot;Eileen Gu Chinese by convenience&quot;}}" click-events="search/click/full_search_button"><a rpl="" class="border-dotted" href="/search/?q=Eileen+Gu+Chinese+by+convenience&amp;cId=17f7&amp;iId=1d95">Chinese by convenience<span class="ms-2xs align-middle"><svg icon-name="search"><path d="m1"></path></svg></span></a><!----></search-telemetry-tracker><!----></search-telemetry-tracker>, see <a href="/search/?q=own+link">my search</a> and <search-telemetry-tracker view-events="x&quot; onclick=&quot;alert(1)"><a href="/r/a">a</a></search-telemetry-tracker>.</p></div>`;
+  const cleaned = R.cleanMd(R.parseHtmlDoc(html).getElementById("x"));
+  const box = document.createElement("div");
+  box.innerHTML = `<div class="md">${cleaned}</div>`;
+  document.body.appendChild(box);
+  const state = () => ({ links: Array.from(box.querySelectorAll("a"), (a) => a.getAttribute("href")), text: box.textContent,
+    wrapped: box.querySelectorAll('search-telemetry-tracker[view-events="post_detail/view/highlight"] > search-telemetry-tracker[click-events="search/click/full_search_button"]').length });
+  R.setPlainSearchTerms(true); R.fixBodyLinks(box); const on = state();
+  R.setPlainSearchTerms(false); R.plainSearchTerms(box); const off = state();
+  R.setPlainSearchTerms(true); R.plainSearchTerms(box); const again = state();
+  box.remove();
+  return { cleaned, on, off, again };
+});
+check("Reddit's added search links: wrappers kept without their tracking data; plain text with the option on, back as links when it's off; an author's own search link stays",
+  !/data-faceplate|onclick|svg|rpl|cId=1|border-dotted/.test(terms.cleaned.replace(/cId=17f7/, "")) &&
+  /<search-telemetry-tracker view-events="post_detail\/view\/highlight"><search-telemetry-tracker click-events="search\/click\/full_search_button"><a href="\/search\/\?q=Eileen\+Gu\+Chinese\+by\+convenience&amp;cId=17f7&amp;iId=1d95">Chinese by convenience<span><\/span><\/a><\/search-telemetry-tracker><\/search-telemetry-tracker>/.test(terms.cleaned) &&
+  /<search-telemetry-tracker><a href="\/r\/a">a<\/a><\/search-telemetry-tracker>/.test(terms.cleaned) &&
+  JSON.stringify(terms.on.links) === JSON.stringify(["/search/?q=own+link", "/r/a"]) && terms.on.wrapped === 1 &&
+  terms.on.text === "She is Chinese by convenience, see my search and a." &&
+  JSON.stringify(terms.off.links) === JSON.stringify(["/search/?q=Eileen+Gu+Chinese+by+convenience&cId=17f7&iId=1d95", "/search/?q=own+link", "/r/a"]) && terms.off.wrapped === 1 &&
+  terms.off.text === terms.on.text && JSON.stringify(terms.again) === JSON.stringify(terms.on), JSON.stringify(terms));
 console.log(fail ? `\n${fail} FAILED` : "\nALL PASS");
 await browser.close();
 process.exit(fail ? 1 : 0);
