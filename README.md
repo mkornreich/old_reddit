@@ -269,7 +269,8 @@ attributes) and maps it onto the JSON shape the renderer expects.
   time and author from their own thread page (one small request each, remembered until the
   browser closes, and skipped when Reddit's rate limit is close). User profiles work
   too (overview, submitted and comments, every sort, with karma and cake day in the
-  sidebar). Search works too
+  sidebar). A profile Reddit marks mature shows nothing logged out: it says you have to
+  log in to confirm your age, as Reddit does, with a link to log in. Search works too
   (every sort and time filter, a subreddit's own search), read from new Reddit's
   search results: they don't say what kind of post each one is, so every title opens
   its thread, there's no `(domain)`, and posts without a picture get no thumbnail;

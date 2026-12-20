@@ -1532,6 +1532,17 @@
     );
   }
 
+  // A profile with nothing to show. One marked mature (fetchUserHtml's orr_ageLogin) says, as
+  // Reddit does, that you have to log in to confirm your age, with a link that brings you back.
+  function userEmptyHtml(route, json, me) {
+    if (json && json.orr_ageLogin && !meIdentity(me)) {
+      const dest = location.origin + route.basePath + "/";
+      return `<div class="thing orr-login-to-see"><p>u/${esc(route.name)}'s profile may contain sensitive or adult content. ` +
+        `To see it, <a href="/login/?dest=${esc(encodeURIComponent(dest))}" class="login-required">log in</a> to confirm your age.</p></div>`;
+    }
+    return `<div class="thing">${esc((json && json.orr_emptyText) || "Nothing here.")}</div>`;
+  }
+
   function buildUserPage(route, json, opts) {
     opts = opts || {};
     const listing = (json && json.data) || {};
@@ -1562,7 +1573,7 @@
       `<div class="content" role="main">` +
       userSortMenuHtml(route, opts.sort, opts.t) +
       `<div id="siteTable" class="sitetable">` +
-      (items || `<div class="thing">${esc((json && json.orr_emptyText) || "Nothing here.")}</div>`) +
+      (items || userEmptyHtml(route, json, opts.me)) +
       `</div>` +
       navButtonsHtml({ basePath: route.basePath }, listing, count, null, navExtra) +
       `</div>`;
@@ -1835,7 +1846,7 @@
     voteState, midcolHtml, actionButtonsHtml, editorHtml, mdPreview, buildMessage, buildMessagesPage, messageTabmenuHtml, messagePostPath,
     commentBlock, linkifyEmails, canonicalThreadPath, searchPostsFromHtml, htmlSearchPath, postPeekParts, postPeekHtml,
     postFromOldThing, oldListingPath, expandCommentMedia, buildReadPage, capRecords, collapsedIds, wikiFromHtml,
-    plainSearchTerms, fixBodyLinks, setPlainSearchTerms: (on) => { plainSearchTermsOn = on; },
+    plainSearchTerms, fixBodyLinks, setPlainSearchTerms: (on) => { plainSearchTermsOn = on; }, ageGatedFromHtml,
   };
 
   // ---------- runtime driver -------------------------------------------
@@ -3056,6 +3067,7 @@ a.orr-reported { color:#888 !important; cursor:default; text-decoration:none !im
 .orr-uservotes.orr-uv-pos { color:#ff8b60; }
 .orr-uservotes.orr-uv-neg { color:#9494ff; }
 .messages-page .orr-empty { margin:10px; color:#888; }
+.profile-page .orr-login-to-see p { margin:10px 5px; font-size:larger; }
 html.orr-night .orr-editor textarea, html.orr-night .orr-reportform input[type=text] { background:#111 !important; color:#d7dadc !important; border-color:#474748 !important; }
 html.orr-night .orr-editor.orr-bigedit, html.orr-night .orr-reportform, html.orr-night .orr-closed-note { background:#242526 !important; border-color:#343536 !important; color:#d7dadc !important; }
 html.orr-night .message.new > .entry { background:#2a2b2c !important; border-color:#343536 !important; }
@@ -7918,6 +7930,21 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     };
   }
 
+  // Logged out, Reddit's page for a profile marked mature (NSFW) opens with a blocking "Mature
+  // Content … To view it, please log in to confirm your age" dialog (its tracking names the
+  // experience nsfw_blocking_desktop), and the profile's feed comes back empty. (One look at that
+  // page, only for a profile whose feed came back empty.)
+  function ageGatedFromHtml(doc) {
+    return !!(doc && doc.querySelector('[data-faceplate-tracking-context*="nsfw_blocking"]'));
+  }
+  async function profileAgeGated(name) {
+    try {
+      return ageGatedFromHtml(await fetchHtmlDoc("/user/" + encodeURIComponent(name) + "/"));
+    } catch (e) {
+      return false;
+    }
+  }
+
   async function fetchUserHtml(ur, sort, t, after) {
     const path = htmlUserPath(ur, sort, t, after);
     if (!path) {
@@ -7940,7 +7967,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         if (d) children.push({ kind: "t1", data: d });
       }
     });
-    let emptyText = "";
+    let emptyText = "", ageLogin = false;
     if (!children.length && !after) {
       // Nothing to show: either the account keeps its posts hidden / hasn't posted, or
       // it doesn't exist. The (cheap) hover card tells them apart — a real account
@@ -7952,12 +7979,16 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         throw err;
       }
       emptyText = `there doesn't seem to be anything here — u/${ur.name} may keep their posts hidden`;
+      // …or it's marked mature: logged out, its feed is empty and Reddit's page for it asks you to
+      // log in to confirm your age. (Only asked when this page is known to be logged out: Reddit
+      // refused its .json, rather than just rate-limiting it.)
+      if (jsonBlocked) ageLogin = await profileAgeGated(ur.name);
     }
     const last = children.length ? children[children.length - 1].data.name : null;
     const next = last && doc.querySelector("faceplate-partial[src*='more-posts'][src*='after=']") ? last : null;
     const posts = children.filter((c) => c.kind === "t3");
     const adult = !after && posts.length > 0 && posts.filter((c) => c.data.over_18).length * 2 >= posts.length;
-    const json = { kind: "Listing", data: { children, after: next, before: null }, orr_adult: adult, orr_emptyText: emptyText };
+    const json = { kind: "Listing", data: { children, after: next, before: null }, orr_adult: adult, orr_emptyText: emptyText, orr_ageLogin: ageLogin };
     cache.set(key, { json, t: Date.now() });
     return json;
   }
