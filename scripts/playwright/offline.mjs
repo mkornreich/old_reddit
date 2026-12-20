@@ -937,6 +937,36 @@ check("Reddit's added search links: wrappers kept without their tracking data; p
   terms.on.text === "She is Chinese by convenience, see my search and a." &&
   JSON.stringify(terms.off.links) === JSON.stringify(["/search/?q=Eileen+Gu+Chinese+by+convenience&cId=17f7&iId=1d95", "/search/?q=own+link", "/r/a"]) && terms.off.wrapped === 1 &&
   terms.off.text === terms.on.text && JSON.stringify(terms.again) === JSON.stringify(terms.on), JSON.stringify(terms));
+// A profile marked mature, logged out (u/Whombrillow, 2026-12-20): its feed is empty, and Reddit's
+// page for it opens with a blocking "Mature Content … please log in to confirm your age" dialog
+// (markup as seen then). Logged out, the profile says so, with a link to log in and come back;
+// logged in, or an empty profile without that dialog, the old text.
+const hid = await page.evaluate(() => {
+  const R = globalThis.ORR_REBUILD;
+  const text = (html) => { const d = document.createElement("div"); d.innerHTML = html; const t = d.querySelector("#siteTable"); return { text: t.textContent.replace(/\s+/g, " ").trim(), login: (t.querySelector("a[href^='/login/']") || {}).outerHTML || "" }; };
+  const empty = { kind: "Listing", data: { children: [], after: null }, orr_emptyText: "there doesn't seem to be anything here — u/Whombrillow may keep their posts hidden" };
+  const over = ORR.isUserRoute(new URL("https://www.reddit.com/user/Whombrillow/"));
+  const coms = ORR.isUserRoute(new URL("https://www.reddit.com/user/Whombrillow/comments/"));
+  const gate = `<div id="empty-feed-content"><div>u/Whombrillow likes to keep their posts hidden, but check out their stats to learn more about them.</div></div>
+    <configured-xpromo-modal data-faceplate-tracking-context="{&quot;action_info&quot;:{},&quot;experience&quot;:{&quot;name&quot;:&quot;nsfw_blocking_desktop&quot;}}"><rpl-dialog blocking><template>
+    <rpl-modal-card><h3 slot="title"><span>Mature Content</span></h3><p><span>This page may contain sensitive or adult content that’s not for everyone. To view it, please log in to confirm your age.</span></p></rpl-modal-card></template></rpl-dialog></configured-xpromo-modal>`;
+  const plain = `<div id="empty-feed-content"><div>u/someone likes to keep their posts hidden, but check out their stats to learn more about them.</div></div>
+    <configured-xpromo-modal data-faceplate-tracking-context="{&quot;experience&quot;:{&quot;name&quot;:&quot;app_download_desktop&quot;}}"></configured-xpromo-modal>`;
+  return {
+    gated: R.ageGatedFromHtml(R.parseHtmlDoc(gate)), notGated: R.ageGatedFromHtml(R.parseHtmlDoc(plain)),
+    out: text(R.buildUserPage(over, Object.assign({ orr_ageLogin: true }, empty), { me: null }).inner),
+    outComments: text(R.buildUserPage(coms, Object.assign({ orr_ageLogin: true }, empty), { me: null }).inner),
+    loggedIn: text(R.buildUserPage(over, Object.assign({ orr_ageLogin: true }, empty), { me: { name: "someone" } }).inner),
+    notAdult: text(R.buildUserPage(over, Object.assign({ orr_ageLogin: false }, empty), { me: null }).inner),
+  };
+});
+check("a profile marked mature, logged out: \"log in to confirm your age\" (back to the profile); logged in or not marked: the old text",
+  hid.gated === true && hid.notGated === false &&
+  hid.out.text === "u/Whombrillow's profile may contain sensitive or adult content. To see it, log in to confirm your age." &&
+  hid.out.login === '<a href="/login/?dest=https%3A%2F%2Fwww.reddit.com%2Fuser%2FWhombrillow%2F" class="login-required">log in</a>' &&
+  hid.outComments.text === hid.out.text && /dest=https%3A%2F%2Fwww\.reddit\.com%2Fuser%2FWhombrillow%2Fcomments%2F"/.test(hid.outComments.login) &&
+  hid.loggedIn.text === "there doesn't seem to be anything here — u/Whombrillow may keep their posts hidden" && !hid.loggedIn.login &&
+  hid.notAdult.text === hid.loggedIn.text && !hid.notAdult.login, JSON.stringify(hid));
 console.log(fail ? `\n${fail} FAILED` : "\nALL PASS");
 await browser.close();
 process.exit(fail ? 1 : 0);
