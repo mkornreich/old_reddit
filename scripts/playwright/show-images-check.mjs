@@ -8,8 +8,9 @@
 //  4. Clicked again: every picture preview closes; the link isn't selected.
 //  5. One post's own expand button still opens and closes just that post (and a click on an
 //     NSFW one shows it unblurred).
-//  6. Pages with no posts to open have no such link: a thread, a subreddit's wiki, a profile's
-//     comments tab; a profile's posts tab has it.
+//  6. Pages with no pictures to open have no such link: a thread, a subreddit's wiki, a profile's
+//     comments tab, a profile's posts tab without a picture post (u/spez's); the posts tab of
+//     someone who posts pictures (one of r/pics' own posters) has it, and it opens them.
 //  7. "Show all images" switched on in Options: the open listing turns it on, and a listing
 //     loaded afterwards starts with every picture open.
 //   node show-images-check.mjs <ext-dir> <out-dir>     Exits non-zero on failure.
@@ -144,7 +145,7 @@ const look = () => page.evaluate(() => {
 });
 const LISTING = "html.orr-rebuilt #siteTable .thing.link";
 const errors = [];
-page.on("pageerror", (e) => errors.push(String(e.message).slice(0, 200)));
+page.on("pageerror", (e) => { if (!/redditstatic\.com/.test(String(e.stack || ""))) errors.push(String(e.message).slice(0, 200)); }); // (not Reddit's own scripts': r/pics' wiki throws "t.announce is not a function")
 
 // 1.
 await open(R + "/r/pics/", LISTING);
@@ -195,16 +196,32 @@ console.log("  5.", JSON.stringify([s1, c1, s2, c2]));
 ok(s1.open && /expanded/.test(s1.cls) && s1.revealed && c1 === 1 && !s2.open && /collapsed/.test(s2.cls) && c2 === 0, `5. one post's own button opens (unblurred) and closes just it`);
 
 // 6.
+const posters = await page.evaluate(() => [...new Set(Array.from(document.querySelectorAll("#siteTable .thing.link .tagline a.author"), (a) => a.textContent.trim()))].slice(0, 5));
 const thread = await page.evaluate(() => { const a = document.querySelector("#siteTable .thing.link a.comments"); return a ? a.href : null; });
 await open(thread, "html.orr-rebuilt .commentarea");
 r = await look();
 console.log("  6.", JSON.stringify(r));
 ok(r.links === 0, `6. a thread's page has no "show images" link`);
-for (const [u, sel, want] of [[R + "/r/pics/wiki/index/", "html.orr-rebuilt #siteTable", 0], [R + "/user/spez/comments/", "html.orr-rebuilt #siteTable .thing", 0], [R + "/user/spez/submitted/", "html.orr-rebuilt #siteTable .thing.link", 1]]) {
+for (const [u, sel] of [[R + "/r/pics/wiki/index/", "html.orr-rebuilt #siteTable"], [R + "/user/spez/comments/", "html.orr-rebuilt #siteTable .thing"], [R + "/user/spez/submitted/", "html.orr-rebuilt #siteTable .thing.link"]]) {
   await open(u, sel);
   r = await look();
   console.log("  6.", u, JSON.stringify(r));
-  ok(r.links === want, `6. ${u.replace(R, "")}: ${want ? "has" : "no"} "show images" link (${r.links})`);
+  ok(r.links === (r.pics ? 1 : 0), `6. ${u.replace(R, "")}: ${r.pics} picture posts of ${r.rows}, ${r.pics ? "has" : "no"} "show images" link (${r.links})`);
+}
+let someone = null;
+for (const u of posters) { // (a profile can be hidden, or marked mature: the next one)
+  await open(`${R}/user/${encodeURIComponent(u)}/submitted/`, "html.orr-rebuilt #siteTable");
+  r = await look();
+  console.log("  6. a poster's profile:", JSON.stringify(r));
+  if (r.pics) { someone = u; break; }
+}
+if (!someone) console.log("NOT TESTED 6.: none of the posters' profiles shows a picture post");
+else {
+  const had = r;
+  await page.click(TAB);
+  await page.waitForTimeout(2000);
+  r = await look();
+  ok(had.links === 1 && had.last && had.open === 0 && r.open === r.pics && r.label === "show images (selected)", `6. a profile's posts tab with ${had.pics} picture posts has the link, last (${had.label}); clicked, it opens ${r.open}/${r.pics}`);
 }
 
 // 7.
