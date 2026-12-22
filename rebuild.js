@@ -6646,7 +6646,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       document.querySelectorAll("#siteTable .thing.link:not([data-orr-autoexp])").forEach((t) => {
         t.setAttribute("data-orr-autoexp", "1");
         const b = t.querySelector(".expando-button.collapsed");
-        if (b) b.click();
+        if (b) setExpando(b, true, false); // (NSFW / spoiler stay blurred, as "show images" leaves them, a click away)
       });
     }
   }
@@ -6663,8 +6663,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     ensureShowImagesLink();
     if (!showImagesActive) return;
     document.querySelectorAll(IMAGE_ROWS + ":not([data-orr-imgexp])").forEach((t) => {
-      t.setAttribute("data-orr-imgexp", "1");
       const b = t.querySelector(":scope > .entry .expando-button.collapsed.image"); // image + "image gallery"
+      t.setAttribute("data-orr-imgexp", b ? "open" : "1"); // ("open": it opened this one)
       if (b) setExpando(b, true, false);
     });
   }
@@ -6674,7 +6674,10 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       document.querySelectorAll("#siteTable .thing.link[data-orr-imgexp]").forEach((t) => t.removeAttribute("data-orr-imgexp"));
       expandImagesPass();
     } else {
-      document.querySelectorAll("#siteTable .thing.link .expando-button.expanded.image").forEach((b) => setExpando(b, false));
+      // every picture preview, and what it opened: a gallery that turned out a video when it
+      // loaded (fillLazyExpando gives its button the type it found) is no longer .image
+      document.querySelectorAll("#siteTable .thing.link .expando-button.expanded.image, " +
+        "#siteTable .thing.link[data-orr-imgexp='open'] > .entry .expando-button.expanded").forEach((b) => setExpando(b, false));
     }
     updateShowImagesLink();
   }
@@ -6687,7 +6690,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const menu = document.querySelector("#header .tabmenu");
     const want = !!(menu && document.querySelector("#siteTable .thing.link") && !document.querySelector(".commentarea"));
     let li = document.getElementById("orr-show-images");
-    if (!want) { if (li) li.remove(); return; }
+    if (!want) { if (li) li.remove(); showImagesActive = false; return; }
     if (li && li.parentNode === menu) return;
     if (li) li.remove();
     showImagesActive = expandImagesOn;
@@ -8724,10 +8727,11 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     }
     // Never leave the page hidden if a render helper throws on some odd payload.
     try {
-      // Set before rendering, not after: afterRender() synchronously synthesizes
-      // clicks (expandImagesPass, applySubPrefs' autoExpand) that the delegated
-      // click handler in wireNav() drops while active is still false — those
-      // posts silently never expanded on a page's first load.
+      // Set before rendering, not after: the delegated click handler in wireNav()
+      // drops clicks while active is still false, and what afterRender() starts may
+      // click (expandImagesPass and applySubPrefs' autoExpand once synthesized
+      // clicks, and those posts silently never expanded on a page's first load;
+      // they call setExpando directly now).
       active = true;
       renderInto(route, json, params);
     } catch (e) {
