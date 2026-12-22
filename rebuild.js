@@ -6657,6 +6657,10 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   // with it as the "Show all images" option says. A post is opened once (marked), so
   // appends never re-open one the reader closed.
   let showImagesActive = false;
+  // How the link was left on each page (scrollKey → on?), so Back finds the pictures as they were:
+  // closed again, everything moved up and the place you'd got to was gone. (A fresh visit starts
+  // as the option says; like infPages, for as long as this document lives.)
+  const showImagesLeft = new Map();
   // (posts a filter hides are left out, unless the "N hidden — show" bar has them showing)
   const IMAGE_ROWS = "#siteTable .thing.link:not(.orr-hidden-post):is(:not(.orr-filtered), #siteTable.orr-reveal-filtered *)";
   function expandImagesPass() {
@@ -6670,6 +6674,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   }
   function toggleShowImages() {
     showImagesActive = !showImagesActive;
+    showImagesLeft.set(scrollKey(), showImagesActive);
     if (showImagesActive) {
       document.querySelectorAll("#siteTable .thing.link[data-orr-imgexp]").forEach((t) => t.removeAttribute("data-orr-imgexp"));
       expandImagesPass();
@@ -6681,19 +6686,22 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     }
     updateShowImagesLink();
   }
-  // The link goes on pages that list posts: a listing, search, a profile's posts. Not a
-  // thread (its comments show their pictures anyway), nor a page with no posts to open
-  // (the wiki, the inbox, a profile's comments), where it would do nothing; a page whose
-  // first posts arrive later (infinite scroll) gets it then. A page that hasn't got it yet
-  // is a new page: it starts as the option says.
+  // The link goes on pages that list posts with pictures: a listing, search, a profile's posts.
+  // Not a thread (its comments show their pictures anyway), nor a page with none to open (the
+  // wiki, the inbox, a profile's comments, a text-only subreddit, or search logged out, whose
+  // results don't say which are pictures), where it would do nothing; a page whose first
+  // picture arrives later (infinite scroll) gets it then, and keeps it. A page that hasn't got it yet
+  // is a new page: it starts as the option says, or on Back/Forward as you left it.
   function ensureShowImagesLink() {
     const menu = document.querySelector("#header .tabmenu");
-    const want = !!(menu && document.querySelector("#siteTable .thing.link") && !document.querySelector(".commentarea"));
     let li = document.getElementById("orr-show-images");
+    const want = !!(menu && !document.querySelector(".commentarea") &&
+      ((li && li.parentNode === menu) || document.querySelector("#siteTable .thing.link .expando-button.image")));
     if (!want) { if (li) li.remove(); showImagesActive = false; return; }
     if (li && li.parentNode === menu) return;
     if (li) li.remove();
-    showImagesActive = expandImagesOn;
+    const key = scrollKey();
+    showImagesActive = showImagesLeft.has(key) ? showImagesLeft.get(key) : expandImagesOn;
     li = document.createElement("li");
     li.id = "orr-show-images";
     li.innerHTML = '<a href="javascript:void(0)" class="choice orr-show-images" role="button">show images</a>';
@@ -6752,6 +6760,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       setTimeout(() => window.scrollTo(0, y), 0);
     }
     kbIdx = -1;
+    if (historyNavKey !== scrollKey()) showImagesLeft.delete(scrollKey()); // (not a Back/Forward here: "show images" starts afresh)
     markVisited(document); // before applyFilters so "hide read" can act
     markThreadNew(document); // "N new" badges + orr-has-new (so read posts with new comments aren't hidden)
     applyFilters(document);

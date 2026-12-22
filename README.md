@@ -21,7 +21,9 @@ What it does:
   self-text; galleries have prev/next.
 - **Show images** — RES's **show images** link after a listing's sort tabs opens every
   picture and gallery post's preview at once (and those infinite scroll adds), so you can
-  just scroll; it's shown selected while on, and a second click closes them. **Show all images** in Options makes every listing start with it on.
+  just scroll; it's shown selected while on, and a second click closes them. Come Back from a
+  thread and they're as you left them. A page with no pictures doesn't have it. **Show all
+  images** in Options makes every listing start with it on.
 - **Infinite scroll** *(on by default)* — RES "never-ending reddit".
 - **Infinite scroll for comments** *(on by default)* — a thread's "load more comments"
   load by themselves just below the screen as you read, so nothing you're reading moves.
