@@ -5866,10 +5866,10 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     setTimeout(giveUp, APP_START_MS);
   }
 
-  // Open or close a post's preview (its expando button's). reveal: a spoiler/NSFW picture
-  // shows unblurred too: a click on one post's button is a deliberate "show me" (issue #7),
-  // "show images" opening the whole listing isn't, so those stay blurred, a click away.
-  function setExpando(expBtn, open, reveal) {
+  // Open or close a post's preview (its expando button's). Opening shows a spoiler/NSFW
+  // picture unblurred too, however it's opened (its button, "show images", a subreddit's
+  // auto-expand): opening one is a deliberate "show me" (issue #7).
+  function setExpando(expBtn, open) {
     const entry = expBtn.closest(".entry");
     const expando = entry ? entry.querySelector(":scope > .expando") : null;
     expBtn.classList.toggle("collapsed", !open);
@@ -5882,7 +5882,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       stopHiddenMedia(expando); // display:none alone doesn't pause a <video> or silence an iframe embed
       return;
     }
-    if (reveal && (expando.classList.contains("orr-spoiler") || expando.classList.contains("orr-nsfw"))) expando.classList.add("orr-revealed");
+    if ((expando.classList.contains("orr-spoiler") || expando.classList.contains("orr-nsfw"))) expando.classList.add("orr-revealed");
     resumeHiddenMedia(expando);
     wireRedditVideos(expando); // give the video its sound
     enhanceVideoControls(expando); // speed / loop controls + remembered prefs
@@ -6646,7 +6646,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       document.querySelectorAll("#siteTable .thing.link:not([data-orr-autoexp])").forEach((t) => {
         t.setAttribute("data-orr-autoexp", "1");
         const b = t.querySelector(".expando-button.collapsed");
-        if (b) setExpando(b, true, false); // (NSFW / spoiler stay blurred, as "show images" leaves them, a click away)
+        if (b) setExpando(b, true);
       });
     }
   }
@@ -6665,7 +6665,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     document.querySelectorAll(IMAGE_ROWS + ":not([data-orr-imgexp])").forEach((t) => {
       const b = t.querySelector(":scope > .entry .expando-button.collapsed.image"); // image + "image gallery"
       t.setAttribute("data-orr-imgexp", b ? "open" : "1"); // ("open": it opened this one)
-      if (b) setExpando(b, true, false);
+      if (b) setExpando(b, true);
     });
   }
   function toggleShowImages() {
@@ -10887,7 +10887,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         if (expBtn) {
           e.preventDefault();
           e.stopPropagation();
-          setExpando(expBtn, expBtn.classList.contains("collapsed"), true);
+          setExpando(expBtn, expBtn.classList.contains("collapsed"));
           return;
         }
         // RES's "show images" at the end of a listing's tabs.

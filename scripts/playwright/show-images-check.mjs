@@ -3,7 +3,7 @@
 // closes them. Real Reddit, logged out, Firefox (CHROMIUM=1: Chromium).
 //  1. A listing (r/pics): "show images" is the last tab; no picture preview is open.
 //  2. Clicked: every picture / gallery post's preview opens (its picture in it), NSFW and spoiler
-//     ones still blurred; the link is shown selected.
+//     ones unblurred, as opening one with its own button shows it; the link is shown selected.
 //  3. Posts infinite scroll adds open too.
 //  4. Clicked again: every picture preview closes; the link isn't selected.
 //  5. One post's own expand button still opens and closes just that post (and a click on an
@@ -158,8 +158,8 @@ await page.click(TAB);
 await page.waitForTimeout(3000);
 r = await look();
 console.log("  2.", JSON.stringify(r));
-ok(r.pics > 0 && r.open === r.pics && r.withImg === r.pics && r.otherOpen === 0 && r.label === "show images (selected)" && r.nsfwBlurred === r.nsfw,
-  `2. clicked: all ${r.open}/${r.pics} picture previews open with their picture, nothing else opened, ${r.nsfwBlurred}/${r.nsfw} NSFW/spoiler still blurred; it says "${r.label}"`);
+ok(r.pics > 0 && r.open === r.pics && r.withImg === r.pics && r.otherOpen === 0 && r.label === "show images (selected)" && r.nsfwBlurred === 0,
+  `2. clicked: all ${r.open}/${r.pics} picture previews open with their picture, nothing else opened, ${r.nsfw - r.nsfwBlurred}/${r.nsfw} NSFW/spoiler unblurred; it says "${r.label}"`);
 await page.screenshot({ path: path.join(outDir, "show-images.png") }).catch(() => {});
 
 // 3.
