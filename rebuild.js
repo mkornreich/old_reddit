@@ -3897,6 +3897,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       p.classList.toggle("orr-highlight", !hide && hl.length > 0 && matchAny(hl, title));
     });
     updateFilteredBanner();
+    expandImagesPass(); // ("show images" on: posts a filter change brought back open too)
   }
 
   // "N posts hidden — show" banner above the listing, so filters aren't silent.
@@ -4911,6 +4912,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     document.addEventListener("keydown", (e) => {
       if (e.key !== "Enter" && e.key !== " ") return;
       const t = e.target;
+      if (e.key === " " && t && t.classList && t.classList.contains("orr-show-images")) { e.preventDefault(); t.click(); return; }
       if (t && t.getAttribute && t.getAttribute("role") === "button" &&
           !/^(?:BUTTON|A|INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) {
         e.preventDefault();
@@ -5864,6 +5866,34 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     setTimeout(giveUp, APP_START_MS);
   }
 
+  // Open or close a post's preview (its expando button's). Opening shows a spoiler/NSFW
+  // picture unblurred too, however it's opened (its button, "show images", a subreddit's
+  // auto-expand): opening one is a deliberate "show me" (issue #7).
+  function setExpando(expBtn, open) {
+    const entry = expBtn.closest(".entry");
+    const expando = entry ? entry.querySelector(":scope > .expando") : null;
+    expBtn.classList.toggle("collapsed", !open);
+    expBtn.classList.toggle("expanded", open);
+    expBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    expBtn.setAttribute("aria-label", open ? "collapse" : "expand");
+    if (!expando) return;
+    expando.style.display = open ? "" : "none";
+    if (!open) {
+      stopHiddenMedia(expando); // display:none alone doesn't pause a <video> or silence an iframe embed
+      return;
+    }
+    if ((expando.classList.contains("orr-spoiler") || expando.classList.contains("orr-nsfw"))) expando.classList.add("orr-revealed");
+    resumeHiddenMedia(expando);
+    wireRedditVideos(expando); // give the video its sound
+    enhanceVideoControls(expando); // speed / loop controls + remembered prefs
+    addDownloadButtons(expando);
+    wireEmbedGates(expando); // now visible → fetch its oEmbed preview if the platform's already permitted
+    previewOpened(expBtn.closest(".thing.link")); // what the listing left out: a media post's text, an old-reddit preview
+    // Opening a preview is a deliberate "play this" action, independent of the
+    // autoplay-in-feed setting — start it immediately either way.
+    expando.querySelectorAll("video").forEach((v) => { v.dataset.orrWant = "play"; try { v.play().catch(() => {}); } catch (e) {} });
+  }
+
   // A post's preview just opened: fill in what its listing left out.
   function previewOpened(thing) {
     const expando = thing && thing.querySelector(":scope > .entry > .expando");
@@ -6616,20 +6646,67 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       document.querySelectorAll("#siteTable .thing.link:not([data-orr-autoexp])").forEach((t) => {
         t.setAttribute("data-orr-autoexp", "1");
         const b = t.querySelector(".expando-button.collapsed");
-        if (b) b.click();
+        if (b) setExpando(b, true);
       });
     }
   }
 
-  // RES-style "show images": auto-expand image/gallery previews on listings so you
-  // can just scroll. Mark-once so it never re-opens a manually-collapsed post.
+  // RES's "show images": a link at the end of a listing's tabs opens every picture and
+  // gallery post's preview, so you can just scroll; posts infinite scroll adds open too
+  // while it's on (it shows selected); a second click closes every picture preview. Each page starts
+  // with it as the "Show all images" option says. A post is opened once (marked), so
+  // appends never re-open one the reader closed.
+  let showImagesActive = false;
+  // (posts a filter hides are left out, unless the "N hidden — show" bar has them showing)
+  const IMAGE_ROWS = "#siteTable .thing.link:not(.orr-hidden-post):is(:not(.orr-filtered), #siteTable.orr-reveal-filtered *)";
   function expandImagesPass() {
-    if (!expandImagesOn) return;
-    document.querySelectorAll("#siteTable .thing.link:not([data-orr-imgexp])").forEach((t) => {
-      t.setAttribute("data-orr-imgexp", "1");
-      const b = t.querySelector(".expando-button.collapsed.image"); // image + "image gallery"
-      if (b) b.click();
+    ensureShowImagesLink();
+    if (!showImagesActive) return;
+    document.querySelectorAll(IMAGE_ROWS + ":not([data-orr-imgexp])").forEach((t) => {
+      const b = t.querySelector(":scope > .entry .expando-button.collapsed.image"); // image + "image gallery"
+      t.setAttribute("data-orr-imgexp", b ? "open" : "1"); // ("open": it opened this one)
+      if (b) setExpando(b, true);
     });
+  }
+  function toggleShowImages() {
+    showImagesActive = !showImagesActive;
+    if (showImagesActive) {
+      document.querySelectorAll("#siteTable .thing.link[data-orr-imgexp]").forEach((t) => t.removeAttribute("data-orr-imgexp"));
+      expandImagesPass();
+    } else {
+      // every picture preview, and what it opened: a gallery that turned out a video when it
+      // loaded (fillLazyExpando gives its button the type it found) is no longer .image
+      document.querySelectorAll("#siteTable .thing.link .expando-button.expanded.image, " +
+        "#siteTable .thing.link[data-orr-imgexp='open'] > .entry .expando-button.expanded").forEach((b) => setExpando(b, false));
+    }
+    updateShowImagesLink();
+  }
+  // The link goes on pages that list posts: a listing, search, a profile's posts. Not a
+  // thread (its comments show their pictures anyway), nor a page with no posts to open
+  // (the wiki, the inbox, a profile's comments), where it would do nothing; a page whose
+  // first posts arrive later (infinite scroll) gets it then. A page that hasn't got it yet
+  // is a new page: it starts as the option says.
+  function ensureShowImagesLink() {
+    const menu = document.querySelector("#header .tabmenu");
+    const want = !!(menu && document.querySelector("#siteTable .thing.link") && !document.querySelector(".commentarea"));
+    let li = document.getElementById("orr-show-images");
+    if (!want) { if (li) li.remove(); showImagesActive = false; return; }
+    if (li && li.parentNode === menu) return;
+    if (li) li.remove();
+    showImagesActive = expandImagesOn;
+    li = document.createElement("li");
+    li.id = "orr-show-images";
+    li.innerHTML = '<a href="javascript:void(0)" class="choice orr-show-images" role="button">show images</a>';
+    menu.appendChild(li);
+    updateShowImagesLink();
+  }
+  // As RES has it: always "show images", shown selected (like the sort tab you're on) while it's on.
+  function updateShowImagesLink() {
+    const a = document.querySelector("#orr-show-images a");
+    if (!a) return;
+    a.parentNode.classList.toggle("selected", showImagesActive);
+    a.title = showImagesActive ? "on: click to close every picture's preview" : "open every picture and gallery post's preview";
+    a.setAttribute("aria-pressed", showImagesActive ? "true" : "false");
   }
 
   // Old reddit sizes the rank and vote columns for the whole page from its highest rank and
@@ -8650,10 +8727,11 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     }
     // Never leave the page hidden if a render helper throws on some odd payload.
     try {
-      // Set before rendering, not after: afterRender() synchronously synthesizes
-      // clicks (expandImagesPass, applySubPrefs' autoExpand) that the delegated
-      // click handler in wireNav() drops while active is still false — those
-      // posts silently never expanded on a page's first load.
+      // Set before rendering, not after: the delegated click handler in wireNav()
+      // drops clicks while active is still false, and what afterRender() starts may
+      // click (expandImagesPass and applySubPrefs' autoExpand once synthesized
+      // clicks, and those posts silently never expanded on a page's first load;
+      // they call setExpando directly now).
       active = true;
       renderInto(route, json, params);
     } catch (e) {
@@ -10809,32 +10887,13 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         if (expBtn) {
           e.preventDefault();
           e.stopPropagation();
-          const entry = expBtn.closest(".entry");
-          const expando = entry ? entry.querySelector(":scope > .expando") : null;
-          const collapse = !expBtn.classList.contains("collapsed");
-          expBtn.classList.toggle("collapsed", collapse);
-          expBtn.classList.toggle("expanded", !collapse);
-          expBtn.setAttribute("aria-expanded", collapse ? "false" : "true");
-          expBtn.setAttribute("aria-label", collapse ? "expand" : "collapse");
-          if (expando) {
-            expando.style.display = collapse ? "none" : "";
-            if (collapse) {
-              stopHiddenMedia(expando); // display:none alone doesn't pause a <video> or silence an iframe embed
-            } else {
-              // Expanding a spoiler/NSFW post is a deliberate "show me" action —
-              // reveal it in this one click instead of requiring a second (issue #7).
-              if (expando.classList.contains("orr-spoiler") || expando.classList.contains("orr-nsfw")) expando.classList.add("orr-revealed");
-              resumeHiddenMedia(expando);
-              wireRedditVideos(expando); // give the video its sound
-              enhanceVideoControls(expando); // speed / loop controls + remembered prefs
-              addDownloadButtons(expando);
-              wireEmbedGates(expando); // now visible → fetch its oEmbed preview if the platform's already permitted
-              previewOpened(expBtn.closest(".thing.link")); // what the listing left out: a media post's text, an old-reddit preview
-              // A manual expand is a deliberate "play this" action, independent of
-              // the autoplay-in-feed setting — start it immediately either way.
-              expando.querySelectorAll("video").forEach((v) => { v.dataset.orrWant = "play"; try { v.play().catch(() => {}); } catch (e) {} });
-            }
-          }
+          setExpando(expBtn, expBtn.classList.contains("collapsed"));
+          return;
+        }
+        // RES's "show images" at the end of a listing's tabs.
+        if (e.target.closest && e.target.closest("a.orr-show-images")) {
+          e.preventDefault();
+          toggleShowImages();
           return;
         }
         // "load more comments" stub → expand via the morechildren API.
@@ -10852,7 +10911,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
           e.preventDefault();
           e.stopPropagation();
           const stbl = document.getElementById("siteTable");
-          if (stbl) { stbl.classList.toggle("orr-reveal-filtered"); updateFilteredBanner(); }
+          if (stbl) { stbl.classList.toggle("orr-reveal-filtered"); updateFilteredBanner(); expandImagesPass(); }
           return;
         }
         // Image lightbox: click an expanded image / gallery image → fullscreen viewer.
@@ -11313,7 +11372,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
           applyNight();
           applyFilters(document); // hideRead / hideSeen / re-filter
           if (changes.hideSeen) watchSeen(document);
-          if (changes.expandImages) { expandImagesOn = p.expandImages === true; expandImagesPass(); }
+          if (changes.expandImages) { expandImagesOn = p.expandImages === true; if (document.getElementById("orr-show-images") && showImagesActive !== expandImagesOn) toggleShowImages(); }
           if (changes.foldReadComments) { foldReadCommentsOn = p.foldReadComments === true; if (foldReadCommentsOn) applyReadFolding(); else unfoldReadComments(); }
           if (changes.trackRecentSubs) {
             if (!trackRecentSubsOn) dataCache.recentSubs = [];
