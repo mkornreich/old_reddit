@@ -133,13 +133,13 @@
     return m ? m[1] : null;
   }
 
-  function embedHtml(src, extra, w, h) {
+  function embedHtml(src, extra, w, h, after) {
     // referrerpolicy: YouTube's embedded player requires a referrer/origin header
     // as of late 2025 and throws error 153 without one — "no-referrer" broke it.
     // strict-origin-when-cross-origin is the browser's own default when nothing is
     // specified at all: it reveals only the origin (https://www.reddit.com), never
     // the specific path/post, so it's not a meaningful privacy step down.
-    return `<div class="expando-container"><iframe class="orr-embed" src="${esc(src)}" width="${w || 640}" height="${h || 360}" frameborder="0" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" ${extra || ""}></iframe></div>`;
+    return `<div class="expando-container"><iframe class="orr-embed" src="${esc(src)}" width="${w || 640}" height="${h || 360}" frameborder="0" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" ${extra || ""}></iframe>${after || ""}</div>`;
   }
 
   // Bluesky/Twitter/Twitch-clip/Imgur embeds are blocked by Reddit's own page CSP
@@ -184,7 +184,12 @@
       return { type: "video", html: oembedGatedEmbed("twitter", url, "Twitter/X") };
     }
     if ((m = /(?:tiktok\.com\/@[^/]+\/video\/|tiktok\.com\/v\/|vm\.tiktok\.com\/)(\d+)/i.exec(url))) {
-      return { type: "video", html: embedHtml("https://www.tiktok.com/embed/v2/" + m[1], "allowfullscreen", 340, 560) };
+      // TikTok's servers sometimes send its player junk instead of the video ("Player error"),
+      // so the video's own page is linked under the frame. The address is made from the ID (and
+      // the name, when the link has one; TikTok finds the video without it): it's always TikTok's.
+      const by = (/tiktok\.com\/(@[\w.-]+)\/video\//i.exec(url) || [])[1] || "@";
+      return { type: "video", html: embedHtml("https://www.tiktok.com/embed/v2/" + m[1], "allowfullscreen", 340, 560,
+        `<a class="orr-embed-open" href="https://www.tiktok.com/${esc(by)}/video/${m[1]}" target="_blank" rel="noopener noreferrer">open on TikTok &#8599;</a>`) };
     }
     if (/clips\.twitch\.tv\/[A-Za-z0-9-]+/i.test(url) || /twitch\.tv\/[^/]+\/clip\/[A-Za-z0-9-]+/i.test(url)) {
       return { type: "video", html: externalLinkOnly(url, "Twitch clip") };
@@ -2874,7 +2879,7 @@ html.orr-lb-open { overflow:hidden; }
 #orr-hoverpost.orr-peek-clipped:after { content:"\\2026 open the post to read the rest"; position:absolute; left:0; right:0; bottom:0;
   padding:22px 10px 6px; background:linear-gradient(rgba(255,255,255,0), #fff 55%); color:#888; font-style:italic; }
 .orr-pdf { width:100%; height:80vh; background:#fff; }
-.orr-pdf-open { display:inline-block; margin-top:4px; font-size:11px; color:#369; }
+.orr-pdf-open, .orr-embed-open { display:inline-block; margin-top:4px; font-size:11px; color:#369; }
 .orr-directaudio { width:100%; max-width:640px; display:block; }
 /* post expando images/videos scale to fit the window (never cut off); click opens the lightbox */
 .orr-resizable { display:inline-block; overflow:hidden; max-width:100%; line-height:0; cursor:zoom-in; }
