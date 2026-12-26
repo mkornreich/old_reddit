@@ -2689,6 +2689,10 @@ a.orr-qa svg { width:11px; height:11px; vertical-align:-2px; }
 .expando-container.orr-app { max-width:720px; }
 .orr-app devvit2-surface { display:block; --devvit2-surface-height:var(--devvit2-surface-height-post-style, 512px); }
 .expando-container.orr-app-note[hidden] { display:none !important; }
+/* an app started before its preview is opened (startAppAhead): running at its own size, unseen, and
+   out of the page's layout (fixed: it can't make the page longer) */
+.expando.orr-app-ahead { display:block !important; position:fixed; top:0; left:0; width:var(--orr-app-w,720px); margin:0;
+  visibility:hidden; opacity:0; pointer-events:none; z-index:-1; }
 /* "n" searching a folded read branch for new replies */
 .thing.comment.orr-searching > .entry > .tagline:after { content:" \\2014  searching for new replies\\2026"; color:#888; font-style:italic; }
 #orr-hovercard { position:fixed; z-index:2147483000; max-width:320px; background:#fff; color:#000; border:1px solid #5f99cf;
@@ -4856,6 +4860,16 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     document.addEventListener("mouseover", (e) => {
       hoverGallery = (e.target.closest && e.target.closest(".orr-gallery")) || null;
     }, true);
+    // Pointing at an app post (or reaching it with Tab) starts its app, ready for its preview.
+    let appPointedAt = null;
+    const pointAtApp = (e) => {
+      const t = active && e.target && e.target.closest ? e.target.closest("#siteTable .thing.link") : null;
+      if (t === appPointedAt) return;
+      appPointedAt = t;
+      if (t) startAppAhead(t);
+    };
+    document.addEventListener("mouseover", pointAtApp, { passive: true });
+    document.addEventListener("focusin", pointAtApp, { passive: true });
     // RES-style hover preview: peek an image/gif by hovering a post link (no click).
     document.addEventListener("mouseover", (e) => {
       if (!hoverPreviewOn) return;
@@ -5800,7 +5814,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     onScreenObserver.observe(el);
   }
   // ---- interactive Reddit apps (Devvit) ----
-  // A post's app (see postExpandoContent): once its spot is shown and near the screen, put
+  // A post's app (see postExpandoContent): once its spot is shown and near the screen — or, in a
+  // listing, ahead of that, so its preview opens at once (startAppAhead) — put
   // Reddit's own element back — <devvit2-custom-post><devvit2-surface init style> — after the
   // faceplate-loader that loads Reddit's code for it (already loaded when the page was the
   // app's own to begin with; a page reached in-page may not have it). Reddit's code starts the
@@ -5839,9 +5854,12 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     (scope || document).querySelectorAll(".orr-app[data-orr-app-init]:not([data-orr-app-mounted])").forEach((box) => {
       box.setAttribute("data-orr-app-mounted", "");
       whenOnScreen(box, () => mountApp(box));
+      watchAppAhead(box);
     });
   }
   function mountApp(box) {
+    if (box.hasAttribute("data-orr-app-started")) return; // (started ahead)
+    box.setAttribute("data-orr-app-started", "");
     applyRedditTokens();
     const at = (n) => box.getAttribute(n) || "";
     const name = at("data-orr-app-loader"), src = at("data-orr-app-loader-src");
@@ -5850,25 +5868,129 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       Object.keys(attrs).forEach((k) => { if (attrs[k]) el.setAttribute(k, attrs[k]); });
       return el;
     };
-    const needLoader = name && src && !Array.from(document.querySelectorAll("faceplate-loader")).some((l) => l.getAttribute("name") === name);
-    const loader = needLoader ? make("faceplate-loader", { name, src, loading: "eager", "data-prefix": at("data-orr-app-loader-prefix") }) : null;
+    let loader = name ? Array.from(document.querySelectorAll("faceplate-loader")).find((l) => l.getAttribute("name") === name) : null;
+    const ownLoader = !loader && name && src ? make("faceplate-loader", { name, src, loading: "eager", "data-prefix": at("data-orr-app-loader-prefix") }) : null;
+    loader = loader || ownLoader;
     const surface = make("devvit2-surface", { slot: "surface", "data-post-click-location": "devvit-surface", style: at("data-orr-app-style"), init: at("data-orr-app-init") });
     const post = make("devvit2-custom-post", {});
     post.appendChild(surface);
     box.textContent = "";
-    if (loader) box.appendChild(loader);
+    if (ownLoader) box.appendChild(ownLoader);
     box.appendChild(post);
-    const giveUp = () => {
-      if (!box.isConnected || (surface && surface.matches(":defined"))) return false;
-      const note = box.nextElementSibling;
-      if (note && note.classList.contains("orr-app-note")) note.hidden = false;
-      box.remove();
-      return true;
+    // Not started in time: the note, or — its preview still closed — back as it was, to try again
+    // when it's opened. Counted from when the preview was opened: Reddit's own scripts may only
+    // just be arriving when it's started ahead.
+    const expando = box.closest(".expando"), closed = () => !!expando && expando.style.display === "none";
+    const began = Date.now();
+    let openedAt = 0;
+    const check = () => {
+      if (!surface.isConnected || surface.matches(":defined")) return;
+      if (closed()) {
+        if (Date.now() - began > APP_START_MS) { resetApp(box); box.setAttribute("data-orr-app-late", ""); return; }
+      } else {
+        openedAt = openedAt || Date.now();
+        // Reddit's own code isn't on this page at all (the loader never comes alive: the page Reddit
+        // sent was its bot check, say): nothing will start the app, so don't keep the reader waiting
+        const wait = loader && !loader.matches(":defined") ? 4000 : APP_START_MS;
+        if (Date.now() - openedAt > wait) {
+          const note = box.nextElementSibling;
+          if (note && note.classList.contains("orr-app-note")) note.hidden = false;
+          box.remove();
+          return;
+        }
+      }
+      setTimeout(check, 500);
     };
-    // Reddit's own code isn't on this page at all (the loader never comes alive: the page Reddit
-    // sent was its bot check, say): nothing will start the app, so don't keep the reader waiting
-    if (loader) setTimeout(() => { if (!loader.matches(":defined")) giveUp(); }, 4000);
-    setTimeout(giveUp, APP_START_MS);
+    setTimeout(check, 0);
+  }
+  // An app whose preview is closed, put back as it was before it was started.
+  function resetApp(box) {
+    const expando = box.closest(".expando");
+    if (expando) { expando.classList.remove("orr-app-ahead"); expando.inert = false; }
+    box.textContent = "";
+    box.removeAttribute("data-orr-app-started");
+    whenOnScreen(box, () => mountApp(box)); // (when it's opened)
+  }
+
+  // Starting an app takes seconds: Reddit's code for apps, then the app's own page. Started only
+  // when its preview was opened, that's how long it stayed blank (2026-12-25,
+  // r/AlignmentChartFills' charts). So in a listing the apps of the posts on screen are started
+  // while their previews are closed, a few at a time, and the one you point at right away: hidden,
+  // at the size they'll have (.orr-app-ahead), so opening one only has to show it. (Its box isn't
+  // moved in the page, which would load it again.) Only so many are kept: past that, one you've
+  // scrolled away from makes room.
+  const APPS_AHEAD_LOADING = 3, APPS_AHEAD_MAX = 12;
+  let appsAheadObserver = null, appsAheadTimer = 0;
+  const appRowsNear = new WeakSet(), appsAheadLoading = new Set();
+  const appToStart = (thing) => thing.querySelector(":scope > .entry > .expando > .orr-app[data-orr-app-mounted]:not([data-orr-app-started])");
+  function watchAppAhead(box) {
+    const thing = box.closest(".thing.link"), expando = box.closest(".expando");
+    if (!thing || !expando || expando.style.display !== "none" || typeof IntersectionObserver === "undefined") return;
+    if (navigator.connection && navigator.connection.saveData) return;
+    if (!appsAheadObserver) {
+      appsAheadObserver = new IntersectionObserver((entries) => {
+        entries.forEach((en) => { if (en.isIntersecting) appRowsNear.add(en.target); else appRowsNear.delete(en.target); });
+        startAppsAhead();
+      }, { rootMargin: "150px" });
+    }
+    appsAheadObserver.observe(thing);
+  }
+  function startAppsAhead() {
+    clearTimeout(appsAheadTimer);
+    appsAheadTimer = setTimeout(() => { // (a moment later: rows only scrolled past aren't started)
+      appsAheadLoading.forEach((box) => { if (!box.isConnected) appsAheadLoading.delete(box); });
+      for (const thing of document.querySelectorAll("#siteTable .thing.link")) {
+        if (appsAheadLoading.size >= APPS_AHEAD_LOADING) return; // (the next when one's in)
+        const box = appRowsNear.has(thing) && appToStart(thing);
+        if (box && !box.hasAttribute("data-orr-app-late") && !startAppAhead(thing)) return;
+      }
+    }, 300);
+  }
+  // An app that takes the keyboard focus as it loads (Chromium lets a frame do that even hidden
+  // and inert) would swallow what you're typing, or the page's shortcuts: give it straight back.
+  let focusGuarded = false;
+  function guardFocus() {
+    if (focusGuarded) return;
+    focusGuarded = true;
+    const hidden = (el) => !!(el && el.closest && el.closest(".orr-app-ahead"));
+    let last = document.activeElement;
+    document.addEventListener("focusin", (e) => { if (!hidden(e.target)) last = e.target; });
+    document.addEventListener("focusout", () => setTimeout(() => { const a = document.activeElement; if (!a || a === document.body) last = null; }, 0));
+    window.addEventListener("blur", () => setTimeout(() => {
+      const a = document.activeElement;
+      if (!hidden(a)) return;
+      a.blur();
+      window.focus();
+      if (last && last.isConnected && last !== document.body) last.focus({ preventScroll: true });
+    }, 0));
+  }
+  function startAppAhead(thing) {
+    const box = appToStart(thing), expando = box && box.parentNode;
+    if (!box || expando.style.display !== "none") return false;
+    const ahead = document.querySelectorAll(".expando.orr-app-ahead");
+    if (ahead.length >= APPS_AHEAD_MAX) {
+      const far = Array.from(ahead).find((x) => !appRowsNear.has(x.closest(".thing.link")));
+      if (!far) return false;
+      resetApp(far.querySelector(".orr-app"));
+    }
+    expando.style.setProperty("--orr-app-w", expando.parentNode.clientWidth + "px");
+    expando.classList.add("orr-app-ahead");
+    expando.inert = true;
+    guardFocus();
+    mountApp(box);
+    // its frame's in (or it's taking long): the next one's turn
+    appsAheadLoading.add(box);
+    const done = () => { if (appsAheadLoading.delete(box)) startAppsAhead(); };
+    const surface = box.querySelector("devvit2-surface"), t0 = Date.now();
+    const find = () => {
+      if (!appsAheadLoading.has(box)) return;
+      const frame = surface.shadowRoot && surface.shadowRoot.querySelector("iframe");
+      if (frame) frame.addEventListener("load", done, { once: true });
+      else if (surface.isConnected && Date.now() - t0 < 6000) setTimeout(find, 200);
+    };
+    find();
+    setTimeout(done, 6000);
+    return true;
   }
 
   // Open or close a post's preview (its expando button's). Opening shows a spoiler/NSFW
@@ -5882,6 +6004,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     expBtn.setAttribute("aria-expanded", open ? "true" : "false");
     expBtn.setAttribute("aria-label", open ? "collapse" : "expand");
     if (!expando) return;
+    if (open && expando.classList.contains("orr-app-ahead")) { expando.classList.remove("orr-app-ahead"); expando.inert = false; } // (started ahead: just show it)
     expando.style.display = open ? "" : "none";
     if (!open) {
       stopHiddenMedia(expando); // display:none alone doesn't pause a <video> or silence an iframe embed
@@ -6777,6 +6900,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     wireRedditVideos(document);
     enhanceVideoControls(document);
     addDownloadButtons(document);
+    mountApps(document); // (a listing's app posts; until 2026-12-25 only once infinite scroll added more)
     enhanceComments(document);
     autoplayMedia(document);
     expandImagesPass();
