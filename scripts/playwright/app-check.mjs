@@ -161,12 +161,12 @@ const L0 = await page.evaluate(() => {
   if (!t) return null;
   const b = t.querySelector(".expando-button");
   t.scrollIntoView({ block: "start" });
-  return { id: t.id, withApp: !!t.querySelector(".orr-app[data-orr-app-init]"), started: !!t.querySelector("devvit2-surface"), button: !!b };
+  return { id: t.id, withApp: !!t.querySelector(".orr-app[data-orr-app-init]"), seen: !!t.querySelector("devvit2-surface") && getComputedStyle(t.querySelector("devvit2-surface")).visibility === "visible", button: !!b };
 });
 console.log("  listing:", JSON.stringify(L0));
 if (!L0) ok(false, `${sub}: an app post in the listing`);
 else {
-  ok(!L0.started, `${sub}: a closed preview doesn't start its app`);
+  ok(!L0.seen, `${sub}: a closed preview doesn't show its app (since v3.17.60 it may be running already, hidden: app-ahead-check.mjs)`);
   if (L0.button) await page.click(`#${L0.id} .expando-button`);
   let L1;
   for (let t = 0; t < 20000; t += 1000) {
