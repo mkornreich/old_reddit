@@ -2273,10 +2273,10 @@
   function jitter() {
     return Math.floor((typeof Math.random === "function" ? Math.random() : 0.5) * 800);
   }
-  function backoffMs(attempt, retryAfterSec) {
+  function backoffMs(attempt, retryAfterSec, capMs) {
     // Honor Retry-After when Reddit sends it, but cap it (a hostile value can't
     // freeze the UI) and add jitter so parallel stubs don't retry in lockstep.
-    if (retryAfterSec && retryAfterSec > 0) return Math.min(retryAfterSec * 1000, 60000) + jitter();
+    if (retryAfterSec && retryAfterSec > 0) return Math.min(retryAfterSec * 1000, capMs || 60000) + jitter();
     const base = Math.min(1500 * Math.pow(2, attempt - 1), 60000); // 1.5, 3, 6, 12, 24, 48, 60…
     return base + jitter();
   }
@@ -2313,17 +2313,19 @@
   const RL_RESERVE = { api: 30, site: 50 }; // of each minute's requests, kept from automatic extras
   const RL_KEYS = { api: "rl429", site: "rl429site" }; // (storage: a cooldown survives a reload)
   const rlState = { api: rlSideState(), site: rlSideState() };
-  function rlSideState() { return { gap: 0, nextAt: 0, last429: 0, left: null, resetAt: 0 }; }
+  function rlSideState() { return { gap: 0, nextAt: 0, last429: 0, left: null, resetAt: 0, spent: false }; }
   let rlLast429 = 0;       // the most recent 429 on either side (automatic loads pause after one)
+  let rlOver = 0;          // …the one that's over: Reddit has said since that there's plenty left again
   function rlSideOf(url) {
     let p = "";
     try { p = new URL(url, location.origin).pathname; } catch (e) { return "api"; }
     return /\.json$|^\/api\/|^\/r\/[^/]+\+[^/]/.test(p) ? "api" : "site";
   }
-  function noteRateLimit(retryAfterSec, side) {
+  function noteRateLimit(retryAfterSec, side, spent) { // (spent: Reddit's answer said nothing is left)
     const sd = side || "api";
     const s = rlState[sd];
     const now = nowMsNow();
+    s.spent = !!spent;
     s.last429 = rlLast429 = now;
     s.gap = Math.min(Math.max(s.gap ? s.gap * 2 : RL_STEP, (retryAfterSec || 0) * 1000), RL_CAP);
     s.nextAt = now + s.gap;
@@ -2333,11 +2335,20 @@
   }
   function noteBudget(res, side) {
     let left, reset;
-    try { left = parseFloat(res.headers.get("x-ratelimit-remaining")); reset = parseFloat(res.headers.get("x-ratelimit-reset")); } catch (e) { return; }
-    if (!isFinite(left) || !isFinite(reset)) return;
+    try { left = parseFloat(res.headers.get("x-ratelimit-remaining")); reset = parseFloat(res.headers.get("x-ratelimit-reset")); } catch (e) { return null; }
+    if (!isFinite(left) || !isFinite(reset)) return null;
     const s = rlState[side];
     s.left = left;
     s.resetAt = nowMsNow() + Math.min(Math.max(reset, 0), 600) * 1000;
+    // Refused because it was all spent, and now refilled: no need to stay careful (calls spaced
+    // up to 20 s apart, automatic loads waiting) for the rest of RL_DECAY.
+    if (s.spent && left > RL_RESERVE[side]) {
+      s.spent = false;
+      s.gap = s.nextAt = 0;
+      if (rlLast429 === s.last429) rlOver = rlLast429;
+      sessionArea.remove([RL_KEYS[side]]);
+    }
+    return left;
   }
   function sideLeft(side) { const s = rlState[side]; return s.left != null && nowMsNow() < s.resetAt ? s.left : Infinity; }
   function sideLow(side) { return sideLeft(side) < RL_RESERVE[side]; }
@@ -2356,8 +2367,8 @@
     const o = opts || DEFAULT_FETCH_OPTS;
     const res = await fetch(url, o);
     if (res) {
-      noteBudget(res, side);
-      if (res.status === 429) noteRateLimit(retryAfterOf(res), side);
+      const left = noteBudget(res, side);
+      if (res.status === 429) noteRateLimit(retryAfterOf(res), side, left != null && left < 2); // (a page costs 2)
     }
     return res;
   }
@@ -7919,8 +7930,12 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     return typeof p === "string" && p.indexOf("/svc/shreddit/") === 0 && p.indexOf("..") < 0;
   }
 
-  // "N more replies" / ?comments-remaining=N on a more-comments partial.
+  // "N more replies" / ?comments-remaining=N on a more-comments partial. The number comes as
+  // <faceplate-number number="N">, empty until Reddit's own code fills it in (which it never
+  // does in a page we fetch).
   function moreCountOf(p) {
+    const n = p.querySelector("[noun='more_replies'] faceplate-number[number], button faceplate-number[number]");
+    if (n) return parseInt(n.getAttribute("number"), 10) || 0;
     const m = /(\d[\d,]*)\s+more/i.exec(p.textContent || "") || /comments-remaining=(\d+)/.exec(p.getAttribute("src") || "");
     return m ? parseInt(m[1].replace(/,/g, ""), 10) || 0 : 0;
   }
@@ -9487,6 +9502,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     // Exception: the new-comment search may load inside branches the extension
     // folded only because they were read (searchable()); never a user's collapse.
     if (el.closest(".thing.comment.collapsed") && !(search && searchable(el))) return;
+    delete el.dataset.orrPaused; // (clicked while held back: see pauseMore)
     if (el.hasAttribute("data-partial")) return loadMorePartial(el, auto, search);
     const linkId = el.getAttribute("data-link");
     const childrenCsv = el.getAttribute("data-children");
@@ -9527,7 +9543,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       return;
     }
     if (isTransient(status) && !search) {
-      scheduleMoreRetry(el, auto, retryAfter);
+      scheduleMoreRetry(el, auto, retryAfter, status);
     } else if (status === 429) { // a search load backs off instead of retrying on its own
       el.textContent = "load more comments — rate-limited, click to retry";
       el.dataset.orrLoading = "";
@@ -9593,7 +9609,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       return;
     }
     if (isTransient(status) && !search) {
-      scheduleMoreRetry(el, auto, retryAfter);
+      scheduleMoreRetry(el, auto, retryAfter, status);
     } else if (status === 429) { // a search load backs off instead of retrying on its own
       el.textContent = "load more comments — rate-limited, click to retry";
       el.dataset.orrLoading = "";
@@ -9605,7 +9621,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     }
   }
 
-  function scheduleMoreRetry(el, auto, retryAfterSec) {
+  function scheduleMoreRetry(el, auto, retryAfterSec, status) {
     const attempt = (parseInt(el.dataset.orrAttempt || "0", 10) || 0) + 1;
     if (attempt > MAX_RETRY) {
       el.textContent = "⚠ rate-limited — click to retry loading comments";
@@ -9615,9 +9631,10 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     }
     el.dataset.orrAttempt = String(attempt);
     el.dataset.orrLoading = "1"; // stay locked through the backoff
-    const ms = backoffMs(attempt, retryAfterSec);
+    // (All spent: Reddit can say up to 10 minutes, and asking before that only gets refused again.)
+    const ms = backoffMs(attempt, retryAfterSec, status === 429 && rlState[moreSide(el)].spent ? 600000 : 0);
     let remain = Math.ceil(ms / 1000);
-    const render = () => { el.textContent = "rate-limited — retrying in " + remain + "s… (try " + attempt + "/" + MAX_RETRY + ")"; };
+    const render = () => { el.textContent = "rate-limited — retrying in " + (remain > 90 ? Math.ceil(remain / 60) + " min" : remain + "s") + "… (try " + attempt + "/" + MAX_RETRY + ")"; };
     render();
     const iv = setInterval(() => { remain -= 1; if (remain <= 0) clearInterval(iv); else render(); }, 1000);
     moreTimers.add(iv);
@@ -9662,6 +9679,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       moreEl.setAttribute("data-count", String(rest.length));
       moreEl.textContent = "load more comments (" + rest.length + (rest.length === 1 ? " reply" : " replies") + ")";
       moreEl.dataset.orrLoading = "";
+      moreEl.dataset.orrLabel = ""; // (it says fewer now)
       moreEl.removeAttribute("data-orr-observed");
     } else if (wrap) {
       wrap.remove(); // done — drop the stub
@@ -9858,8 +9876,13 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   // An automatic "load more" whose side's minute is nearly spent waits for a click instead (see
   // RL_RESERVE): logged in, each is an old-site request (morechildren), as are the pages. A
   // stub from new Reddit's HTML (data-partial) is a new-site one.
+  // (the thread's own next comments may use more of it than replies to one: each is a whole
+  // batch, and without them the thread ends early.)
   function moreSide(a) { return a.hasAttribute("data-partial") ? "site" : "api"; }
-  function autoHeld(a) { return sideLow(moreSide(a)); }
+  function autoHeld(a) {
+    const side = moreSide(a);
+    return sideLeft(side) < (a.closest(".child") ? RL_RESERVE[side] : RL_RESERVE[side] * 0.4);
+  }
   // what an automatic load may still spend of that side's minute (Infinity: not known yet)
   function autoSpare(a) { return Math.max(0, Math.floor(sideLeft(moreSide(a)) - RL_RESERVE[moreSide(a)])); }
   // y: the top of the screen the thread opens at (afterRender's restore on Back; else scrollY)
@@ -9901,7 +9924,35 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   let replyMoreRun = 0; // the running loader's generation (0: none); teardownMores ends it
   let replyMoreGen = 0;
   let replyMoreKick = 0; // a scroll's pending check
-  function rateLimitedLately() { return !!rlLast429 && nowMsNow() - rlLast429 < RL_DECAY; }
+  function rateLimitedLately() { return !!rlLast429 && rlLast429 !== rlOver && nowMsNow() - rlLast429 < RL_DECAY; }
+  // Loading held back by Reddit's limit goes on by itself once that's over (2026-12-28: a big
+  // r/AskReddit thread stopped partway for good. Logged out Reddit allows some 130 loads in 10
+  // minutes, which reading down one uses up; the link at the end of the comments was already on
+  // screen by then, so nothing set it off again).
+  let moreResume = 0, moreResumeAt = 0;
+  function resumeMoresAt(at) {
+    if (moreResume && moreResumeAt <= at) return; // (sooner already; what's still held then asks again)
+    clearTimeout(moreResume);
+    moreResumeAt = at;
+    moreResume = setTimeout(() => {
+      moreResume = 0;
+      if (!active || !infiniteCommentsOn || !document.querySelector(".commentarea")) return;
+      document.querySelectorAll("a.orr-more[data-orr-observed]").forEach((a) => {
+        if (a.dataset.orrPaused) { delete a.dataset.orrPaused; a.textContent = a.dataset.orrLabel; }
+        if (commentMoreObserver) { commentMoreObserver.unobserve(a); commentMoreObserver.observe(a); } // (says again whether it's on screen)
+      });
+      kickReplyMores();
+    }, Math.max(0, at - nowMsNow()) + 500 + jitter());
+  }
+  // The link at the end of the comments, held back: say so, and until when. A click still loads.
+  function pauseMore(a) {
+    const at = rlState[moreSide(a)].resetAt;
+    if (!a.dataset.orrLabel) a.dataset.orrLabel = a.textContent;
+    a.dataset.orrPaused = "1";
+    a.textContent = a.dataset.orrLabel + " — paused, Reddit limits how fast they load: goes on by itself by " +
+      new Date(at + 60000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + ", or click";
+    resumeMoresAt(at);
+  }
   // the stubs inside threads below the screen, within AHEAD_PX of it, nearest first
   function replyStubsAhead() {
     const h = window.innerHeight;
@@ -9917,9 +9968,12 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (document.querySelector(".commentarea.orr-priming")) return; // (primeFirstScreen kicks it after)
     const gen = (replyMoreRun = ++replyMoreGen);
     try {
-      while (replyMoreRun === gen && infiniteCommentsOn && !rateLimitedLately()) { // (after a 429: left for a click)
+      while (replyMoreRun === gen && infiniteCommentsOn) {
         const el = replyStubsAhead()[0];
-        if (!el || autoHeld(el)) break; // (its side's minute nearly spent: left for a click, or the next scroll)
+        if (!el) break;
+        // after a 429, or its side's allowance nearly spent: left for a click, or till that's over
+        if (rateLimitedLately()) { resumeMoresAt(rlLast429 + RL_DECAY); break; }
+        if (autoHeld(el)) { resumeMoresAt(rlState[moreSide(el)].resetAt); break; }
         await handleMore(el, AHEAD);
         // didn't load and isn't retrying or held: a lasting failure — don't ask again by itself
         if (el.isConnected && !el.dataset.orrLoading && !heldMore.has(el)) el.dataset.orrNoAuto = "1";
@@ -9939,10 +9993,10 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       commentMoreObserver = new IntersectionObserver(
         (entries) => {
           for (const en of entries) {
-            if (en.isIntersecting && infiniteCommentsOn && !autoHeld(en.target)) {
-              commentMoreObserver.unobserve(en.target);
-              handleMore(en.target, true);
-            }
+            if (!en.isIntersecting || !infiniteCommentsOn || en.target.dataset.orrLoading) continue;
+            if (autoHeld(en.target)) { pauseMore(en.target); continue; }
+            commentMoreObserver.unobserve(en.target);
+            handleMore(en.target, true);
           }
         },
         { rootMargin: "600px" }
@@ -9959,7 +10013,12 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   // themselves; what's already loading finishes. (observeMores starts them again.)
   function stopAutoMores() {
     if (commentMoreObserver) { commentMoreObserver.disconnect(); commentMoreObserver = null; }
-    document.querySelectorAll("a.orr-more[data-orr-observed]").forEach((a) => a.removeAttribute("data-orr-observed"));
+    document.querySelectorAll("a.orr-more[data-orr-observed]").forEach((a) => {
+      a.removeAttribute("data-orr-observed");
+      if (a.dataset.orrPaused) { delete a.dataset.orrPaused; a.textContent = a.dataset.orrLabel; }
+    });
+    clearTimeout(moreResume);
+    moreResume = 0;
     replyMoreRun = 0;
     if (replyMoreKick) { clearTimeout(replyMoreKick); replyMoreKick = 0; }
   }
@@ -9968,6 +10027,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       commentMoreObserver.disconnect();
       commentMoreObserver = null;
     }
+    clearTimeout(moreResume);
+    moreResume = 0;
     replyMoreRun = 0;
     if (replyMoreKick) { clearTimeout(replyMoreKick); replyMoreKick = 0; }
     moreTimers.forEach((id) => { clearTimeout(id); clearInterval(id); });
