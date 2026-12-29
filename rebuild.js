@@ -649,34 +649,61 @@
 
   function tabmenuHtml(route) {
     const base = route.homeBase != null ? route.homeBase : (route.scope === "front" ? "" : "/r/" + route.sub);
-    const lis = (route.scope === "front" || route.bestTab ? FRONT_TABS : TABS).map(([name, seg]) => {
+    let lis = (route.scope === "front" || route.bestTab ? FRONT_TABS : TABS).map(([name, seg]) => {
       const href = base + "/" + (seg ? seg + "/" : "");
       const sel = route.sort === name ? " selected" : "";
       return `<li class="${sel}"><a class="choice" href="${href}" title="${TAB_TITLES[name]}">${name}</a></li>`;
     }).join("");
+    // a single subreddit's: "read", the threads you read there lately that have new comments (/r/<sub>/read/)
+    if ((route.scope === "sub" || route.scope === "read") && route.sub && !route.combined && !/^(all|popular)$/i.test(route.sub))
+      lis += `<li class="orr-read-tab${route.scope === "read" ? " selected" : ""}"><a class="choice" href="${esc(base)}/read/" ` +
+        `title="Threads you read here lately that have new comments since">read</a></li>`;
     return `<ul class="tabmenu">${lis}</ul>`;
   }
 
   // ---------- the "read" page (the add-on's own) ----------
-  // Threads you read in the last READ_DAYS days whose comment count has grown since, from every
-  // subreddit (its link is in the top bar, after "users"). The rows arrive as each thread is
-  // checked (the runtime's loadRead), so it starts out empty; how far that's got shows in a box
-  // fixed to the bottom of the window, so it's in view wherever you've scrolled to.
+  // Threads you read in the last READ_DAYS days whose comment count has grown since: a
+  // subreddit's ("read" beside its sort tabs, /r/<sub>/read/: opts.sub), or from every subreddit
+  // (/read/, linked from a subreddit's). The rows arrive as each thread is checked (the runtime's
+  // loadRead), so it starts out empty; how far that's got shows in a box fixed to the bottom of
+  // the window, so it's in view wherever you've scrolled to.
   const READ_DAYS = 7;
   const THREAD_VISITS_CAP = 800; // read threads remembered (threadVisits; the oldest go first)
   function buildReadPage(opts) {
     opts = opts || {};
+    const sub = opts.sub || "";
+    const route = sub ? { scope: "read", sub, homeBase: "/r/" + sub } : { scope: "read" };
+    // (beside the name or the tabs: how many threads are being checked, e.g. "175 threads read in the last 7 days")
+    const count = `<span class="orr-read-count">${esc(opts.count || "")}</span>`;
     const inner =
-      // (beside the name: how many threads are being checked, e.g. "175 threads read in the last 7 days")
-      buildHeader({ pageName: "read threads", pageHref: "/read/", me: opts.me, route: { scope: "read" },
-        tabmenu: `<span class="orr-read-count">${esc(opts.count || "")}</span>` }) +
-      `<div class="side" role="complementary">${sideSearchHtml({ scope: "read" })}</div>` +
+      (sub ? buildHeader({ pageName: "r/" + sub, pageHref: "/r/" + sub + "/", me: opts.me, route, tabmenu: tabmenuHtml(route) + count })
+        : buildHeader({ pageName: "read threads", pageHref: "/read/", me: opts.me, route, tabmenu: count })) +
+      `<div class="side" role="complementary">${sideSearchHtml(sub ? { scope: "sub", sub } : { scope: "read" })}</div>` +
       `<a name="content"></a>` +
       `<div class="content" role="main">` +
       `<div id="siteTable" class="sitetable linklisting"></div>` +
       `<div class="orr-read-status" role="status" aria-live="polite">${esc(opts.status || "")}</div>` +
       `</div>`;
     return { className: "listing-page orr-read-page", inner };
+  }
+  // ---------- the "saved" page (the add-on's own, logged out) ----------
+  // The threads you saved while logged out (savedPosts, kept until you unsave them), the latest
+  // saved first, from what was noted when you saved them: no request is needed to list them.
+  // Whether they have new comments is asked only when you say so (the box at the bottom, the same
+  // as the "read" page's). opts.items: t3 data for buildItem.
+  function buildSavedPage(opts) {
+    opts = opts || {};
+    const rows = (opts.items || []).map((d, i) => buildItem(d, { rank: i + 1, odd: i % 2 === 0, showSub: true })).join("");
+    const inner =
+      buildHeader({ pageName: "saved", pageHref: "/saved/", me: opts.me, route: { scope: "saved" },
+        tabmenu: `<span class="orr-read-count">${esc(opts.count || "")}</span>` }) +
+      `<div class="side" role="complementary">${sideSearchHtml({ scope: "saved" })}</div>` +
+      `<a name="content"></a>` +
+      `<div class="content" role="main">` +
+      `<div id="siteTable" class="sitetable linklisting">${rows}</div>` +
+      `<div class="orr-read-status" role="status" aria-live="polite">${esc(opts.status || "")}</div>` +
+      `</div>`;
+    return { className: "listing-page orr-read-page orr-saved-page", inner };
   }
 
   function navButtonsHtml(route, listing, count, t, extra) {
@@ -1655,11 +1682,12 @@
     ).join("");
   }
   function srBarHtml(route) {
-    const cur = route && route.scope === "sub" ? String(route.sub || "").toLowerCase() : route && route.scope === "read" ? "read" : "";
+    const cur = route && route.scope === "sub" ? String(route.sub || "").toLowerCase() : route && route.scope === "saved" ? "saved" : "";
     return (
       `<div id="sr-header-area"><div class="width-clip"><div class="sr-list">` +
-      // ("read": the add-on's own page — threads you read lately that have new comments)
-      `<ul class="flat-list sr-bar hover">${srBarItems([["/r/popular/", "popular"], ["/r/all/", "all"], ["/users/", "users"], ["/read/", "read"]], cur)}</ul>` +
+      // ("saved": logged out, the add-on's own page of the threads you saved; logged in, your
+      // profile's saved tab — patchHeader points it there)
+      `<ul class="flat-list sr-bar hover">${srBarItems([["/r/popular/", "popular"], ["/r/all/", "all"], ["/users/", "users"], ["/saved/", "saved"]], cur)}</ul>` +
       `<span class="separator">&nbsp;|&nbsp;</span>` +
       `<ul class="flat-list sr-bar hover" id="sr-bar">${srBarItems(DEFAULT_SRBAR.map((s) => ["/r/" + s + "/", s]), cur)}</ul>` +
       `</div></div></div>`
@@ -1850,7 +1878,7 @@
     packagedMp4, stickiesFromHtml, railFromHtml, buildRailSidebar, buildAgeGate, userHoverFromHtml, subHoverFromHtml, parseCount,
     voteState, midcolHtml, actionButtonsHtml, editorHtml, mdPreview, buildMessage, buildMessagesPage, messageTabmenuHtml, messagePostPath,
     commentBlock, linkifyEmails, canonicalThreadPath, searchPostsFromHtml, htmlSearchPath, postPeekParts, postPeekHtml,
-    postFromOldThing, oldListingPath, expandCommentMedia, buildReadPage, capRecords, collapsedIds, wikiFromHtml,
+    postFromOldThing, oldListingPath, expandCommentMedia, buildReadPage, buildSavedPage, capRecords, collapsedIds, wikiFromHtml,
     plainSearchTerms, fixBodyLinks, setPlainSearchTerms: (on) => { plainSearchTermsOn = on; }, ageGatedFromHtml,
   };
 
@@ -2256,6 +2284,8 @@
       if (!right) return;
       const id = meIdentity(me);
       right.outerHTML = id ? userbarLoggedIn(id) : userbarLoggedOut();
+      // "saved" in the top bar: logged in, your profile's saved tab (Reddit keeps those)
+      if (id) document.querySelectorAll("#sr-header-area a[href='/saved/']").forEach((a) => a.setAttribute("href", "/user/" + encodeURIComponent(id.name) + "/saved/"));
     });
   }
 
@@ -2932,6 +2962,8 @@ html.orr-fixedthumbs .thing.link .thumbnail img { width:70px; height:70px; max-w
 .orr-read-status a { font-weight:bold; white-space:nowrap; }
 .orr-read-count { margin-left:8px; font-size:12px; color:#888; vertical-align:middle; }
 .orr-read-count:empty { display:none; }
+.tabmenu li.orr-read-tab { margin-left:12px; } /* (a gap: not a sort) */
+.orr-read-count a { color:#888; }
 .orr-read-status.orr-busy::before { content:""; display:inline-block; width:8px; height:8px; margin-right:7px; border-radius:50%;
   background:#ff8b60; vertical-align:middle; animation:orr-read-pulse 1s ease-in-out infinite alternate; }
 @keyframes orr-read-pulse { from { opacity:.25; } to { opacity:1; } }
@@ -3996,6 +4028,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const p = threadPathKey(t3, post.getAttribute("data-permalink"));
     if (p) rec.p = p;
     putRecord("threadVisits", t3, rec, THREAD_VISITS_CAP); // (logged out: this session only)
+    noteSavedCount(t3, count, true); // (a post you saved: read up to here)
   }
   // A thread's full address from its threadVisits record: p is "<subreddit>/<title slug>".
   // Reddit answers the short /comments/<id>/ with a redirect to the full address, and counts the
@@ -4119,13 +4152,20 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   }
 
   // Listing pass: show "N new" on posts whose comment count grew since your last visit.
+  // A row can say what to compare with itself (the saved page's: data-orr-seen, the count when
+  // you last read it), and that the count it has is an old one (data-orr-stale: seen earlier,
+  // not asked again since): then it just says "new comments", without a number.
   function markThreadNew(scope) {
     if (document.querySelector(".commentarea")) return; // listings only — never badge the opened post
     const root = scope && scope.querySelectorAll ? scope : document;
+    const onSaved = !!document.querySelector(".orr-saved-page");
     root.querySelectorAll("#siteTable .thing.link[data-fullname]").forEach((p) => {
-      const rec = dataCache.threadVisits[p.getAttribute("data-fullname")];
-      const seen = rec && typeof rec === "object" ? rec.c : null; // count at last visit (new format only)
+      const t3 = p.getAttribute("data-fullname");
+      const rec = dataCache.threadVisits[t3];
+      const own = p.getAttribute("data-orr-seen");
+      const seen = own != null ? parseInt(own, 10) : rec && typeof rec === "object" ? rec.c : null; // count at last visit (new format only)
       const cur = parseInt(p.getAttribute("data-comments") || "0", 10);
+      if (!onSaved) noteSavedCount(t3, cur); // (a saved post in a listing: today's count, for free)
       const n = seen != null ? cur - seen : 0;
       p.classList.toggle("orr-has-new", n > 0);
       let li = p.querySelector(".orr-newcount-li");
@@ -4141,7 +4181,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
           li.appendChild(a);
           commentsLi.insertAdjacentElement("afterend", li);
         }
-        if (li) li.querySelector("a").textContent = n + " new";
+        if (li) li.querySelector("a").textContent = p.hasAttribute("data-orr-stale") ? "new comments" : n + " new";
       } else if (li) {
         li.remove();
       }
@@ -5801,6 +5841,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (postOnlyCache.has(path)) return postOnlyCache.get(path);
     const p = fetchPostOnly(path);
     p.catch(() => postOnlyCache.delete(path));
+    // (today's data, asked anyway: the "read" and "saved" pages' answers too, without asking again)
+    p.then((d) => { if (d && d.name) noteCheckedPost(d); }, () => {});
     postOnlyCache.set(path, p);
     if (postOnlyCache.size > 150) postOnlyCache.delete(postOnlyCache.keys().next().value);
     return p;
@@ -6933,6 +6975,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     markShownRead(scope || document); // (inbox pages only)
     markVisited(scope || document);
     markThreadNew(scope || document);
+    paintLocalSaved(scope || document);
     applyFilters(scope || document);
     watchSeen(scope || document);
     sizeListingColumns();
@@ -9174,12 +9217,13 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (ORR.isWikiRoute && ORR.isWikiRoute(url)) return loadWiki(url, firstLoad);
     if (ORR.isMessageRoute && ORR.isMessageRoute(url)) return loadMessages(url, firstLoad);
     if (ORR.isReadRoute && ORR.isReadRoute(url)) return loadRead(url, firstLoad);
+    if (ORR.isSavedRoute && ORR.isSavedRoute(url)) return loadSaved(url, firstLoad);
   }
   // The pages this extension rebuilds (everything else stays new Reddit).
   function isRebuiltRoute(url) {
     return !!(ORR.isListingRoute(url) || ORR.isCommentsRoute(url) || ORR.isUserRoute(url) || ORR.isSearchRoute(url) ||
       (ORR.isWikiRoute && ORR.isWikiRoute(url)) || (ORR.isMessageRoute && ORR.isMessageRoute(url)) ||
-      (ORR.isReadRoute && ORR.isReadRoute(url)));
+      (ORR.isReadRoute && ORR.isReadRoute(url)) || (ORR.isSavedRoute && ORR.isSavedRoute(url)));
   }
 
   // ---- the "read" page ----
@@ -9201,10 +9245,13 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   const READ_BATCH = 20; // logged-out threads checked per batch (each one request; two for a record without p)
   let readRun = 0; // the running batch's generation: a new page, batch or a stop ends the old one
   let readAbort = null; // aborts the running batch's request in flight (stopReadChecks)
-  function readCandidates() {
+  // sub: only that subreddit's (from the record's p; a record from before p says no subreddit)
+  function readCandidates(sub) {
     const since = Math.floor(Date.now() / 1000) - READ_DAYS * 86400;
+    const key = sub ? sub.toLowerCase() + "/" : "";
     return Object.entries(dataCache.threadVisits || {})
-      .filter(([k, r]) => /^t3_[a-z0-9]+$/i.test(k) && r && typeof r === "object" && r.t >= since && r.c != null)
+      .filter(([k, r]) => /^t3_[a-z0-9]+$/i.test(k) && r && typeof r === "object" && r.t >= since && r.c != null &&
+        (!key || (typeof r.p === "string" && r.p.toLowerCase().startsWith(key))))
       .sort((a, b) => b[1].t - a[1].t)
       .map(([t3, rec]) => ({ t3, rec }));
   }
@@ -9239,12 +9286,13 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     }
   }
   async function loadRead(url, firstLoad) {
+    const route = ORR.isReadRoute(url) || {};
     hideGuard();
     try { await fetchMe(); } catch (e) { /* logged out */ }
     await ensureCss();
     active = true; // before replaceBody(): see loadListing's comment on why
     try {
-      replaceBody(buildReadPage({ me: meCached }), "read threads — old reddit");
+      replaceBody(buildReadPage({ me: meCached, sub: route.sub }), route.sub ? "read threads in r/" + route.sub + " — old reddit" : "read threads — old reddit");
     } catch (e) {
       fallBack("couldn't build the read page — " + String((e && e.message) || e).slice(0, 80));
       unhideGuard();
@@ -9252,7 +9300,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     }
     unhideGuard();
     patchHeader();
-    runReadChecks();
+    runReadChecks(route.sub);
   }
   // What "lately" covers: READ_DAYS days, unless less is remembered — at most THREAD_VISITS_CAP
   // threads (the oldest are forgotten first), and logged out, only this browser session's,
@@ -9285,15 +9333,23 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     // what's being checked, in the header beside "read threads" (its hover: why it may be less than READ_DAYS days)
     const count = document.querySelector(".orr-read-count");
     if (count) {
-      count.textContent = threads(s.n) + " read " + s.span.text;
-      count.title = s.span.why;
+      count.textContent = s.saved ? threads(s.n) + " saved in this browser" : threads(s.n) + (s.sub ? " read here " : " read ") + s.span.text;
+      count.title = s.saved ? "Kept until you unsave them; Options' \"Export\" includes them." : s.span.why;
+      if (s.sub) { // (and every subreddit's)
+        const all = document.createElement("a");
+        all.href = "/read/";
+        all.textContent = "all subreddits";
+        all.title = "Threads you read lately in every subreddit that have new comments";
+        count.append(" · ", all);
+      }
     }
     // the box: just the counts, as they change
     const counts = () => s.checked + " of " + s.n + " checked · " + s.shown + " with new comments" +
       (s.gone ? " · " + s.gone + " deleted or private" : "") + (s.failed ? " · " + s.failed + " couldn't be checked" : "");
     const left = s.list.length - s.pos; // (not checked yet)
     let t, act = null;
-    if (!s.n) t = s.untracked ? "No more threads to follow." : "You haven't opened any threads " + s.span.text + ".";
+    if (!s.n) t = s.saved ? "Nothing saved yet: \"save\" under a post keeps it here, until you unsave it."
+      : s.untracked ? "No more threads to follow." : "You haven't opened any threads " + (s.sub ? "here " : "") + s.span.text + ".";
     else if (s.running) {
       t = "Checking… " + counts();
       if (!s.api) act = ["orr-read-stop", "stop", "Stop checking (Esc)"];
@@ -9315,7 +9371,14 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       } else {
         if (s.halt === "stopped") t += " · stopped";
         const k = Math.min(READ_BATCH, left);
-        act = ["orr-read-more", "check " + k + " more", "Check the next " + threads(k) + " (most recently read first)"];
+        if (!s.saved) act = ["orr-read-more", "check " + k + " more", "Check the next " + threads(k) + " (most recently read first)"];
+        else if (s.checked) act = ["orr-read-more", "check " + k + " more", "Ask Reddit about the next " + threads(k) + " (the latest saved first)"];
+        else {
+          // (nothing asked yet: what's known is older — "new comments" is a count seen before)
+          const old = document.querySelectorAll(".orr-saved-page #siteTable > .thing.orr-has-new[data-orr-stale]").length;
+          t = "Not checked lately" + (old ? " · " + threads(old) + " had new comments when last seen" : "");
+          act = ["orr-read-more", "check for new comments", "Ask Reddit about " + (left > k ? "the first " + threads(k) + " (the latest saved first)" : "each of them")];
+        }
       }
     }
     box.textContent = t;
@@ -9357,18 +9420,45 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       renderReadStatus();
     }
   }
+  // A subreddit's read page, logged out: its own listing carries today's comment counts, ~25 posts
+  // at a time, for about what one thread's page costs. Most threads you read there came from its
+  // first "hot" page, so that's looked at before asking thread by thread: free when it's still
+  // cached (the listing you came from), else one request for the posts and one for the page
+  // with its stickies (their times are kept after that: fillStickies). Threads found there count
+  // as answered (readChecks) and move up the list, to show at once; the rest are asked as usual.
+  // ("new" was tried too: on a big subreddit its first pages held none of a day's threads.)
+  // Not for one or two threads.
+  async function scanSubListings(s, alive) {
+    const want = new Set(s.list.slice(s.pos).filter((x) => !freshCheck(x.t3)).map((x) => x.t3));
+    if (want.size < 3 || sideLow("site")) return;
+    const route = ORR.isListingRoute("/r/" + s.sub + "/");
+    if (!route) return;
+    let json = null;
+    try { json = await fetchListingHtml(route, { after: null, before: null, count: null, t: null, days: null, hours: null }); }
+    catch (e) { return; } // (the threads' own pages, then)
+    if (!alive()) return;
+    (((json && json.data) || {}).children || []).forEach((c) => {
+      const d = c && c.data;
+      if (d && want.has(d.name)) readChecks.set(d.name, { d, at: Date.now() });
+    });
+    const rest = s.list.slice(s.pos);
+    rest.sort((x, y) => (freshCheck(x.t3) ? 0 : 1) - (freshCheck(y.t3) ? 0 : 1));
+    s.list = s.list.slice(0, s.pos).concat(rest);
+  }
   // A page's start: everything answered lately shows at once; a first batch is asked only if
   // nothing was (coming Back from a thread shouldn't start one by itself: "check N more" does).
-  function runReadChecks() {
+  function runReadChecks(sub) {
     // What was answered lately first, so all of it shows at once — a thread read since (now at the
     // top, never checked) would otherwise stop the page before it — then the rest, most recently
     // read first, for "check N more".
-    const list = readCandidates();
+    const list = readCandidates(sub);
     list.sort((a, b) => (freshCheck(a.t3) ? 0 : 1) - (freshCheck(b.t3) ? 0 : 1));
     const s = readStat = { list, pos: 0, n: list.length, checked: 0, shown: 0, gone: 0, failed: 0, untracked: 0,
-      running: false, halt: "", api: false, span: readSpan() };
+      running: false, halt: "", api: false, span: readSpan(), sub: sub || "", scanned: false };
     if (!s.n) { renderReadStatus(); return; }
-    readBatch(list.some((x) => freshCheck(x.t3)) ? 0 : READ_BATCH);
+    // (a subreddit's: its first batch at once, as you open it — a handful of threads, mostly in its
+    // own listings: see scanSubListings; every subreddit's: only if nothing was answered lately)
+    readBatch(sub || !list.some((x) => freshCheck(x.t3)) ? READ_BATCH : 0);
   }
   // Go on down the list: answered threads show as they come; at most `budget` threads are asked
   // about (logged out), then it stops, saying why (s.halt).
@@ -9387,6 +9477,14 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       const h = freshCheck(t3); // (an older answer when this check failed: counted as not checked)
       s.checked++;
       if (!h) { s.failed++; return; }
+      if (s.saved) { // (the saved page: every row is there already — bring its count up to date)
+        if (h.d) noteSavedCount(t3, h.d.num_comments || 0);
+        paintSavedRow(t3);
+        const r = savedRecOf(t3);
+        if (!h.d) s.gone++;
+        else if (r && (h.d.num_comments || 0) > (r.c || 0)) s.shown++;
+        return;
+      }
       if (!h.d) { s.gone++; return; }
       if ((h.d.num_comments || 0) <= rec.c) return;
       s.shown++;
@@ -9397,7 +9495,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       enhanceNewItems(table);
     };
     // logged in: everything not checked lately, 100 a request — no batches (refused → the logged-out way)
-    s.api = !!myName() && !noJson();
+    s.api = !s.saved && !!myName() && !noJson();
     if (s.api) {
       const todo = s.list.slice(s.pos).filter((x) => !freshCheck(x.t3)).map((x) => x.t3);
       for (let i = 0; i < todo.length && alive(); i += 100) {
@@ -9405,11 +9503,17 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       }
       if (!alive()) return;
     }
+    if (s.sub && !s.api && !s.scanned) { // (a subreddit's: its own listings first)
+      s.scanned = true;
+      await scanSubListings(s, alive);
+      if (!alive()) return;
+    }
     let asked = 0;
     const paths = {}; // t3 → p, for the records checked at their short address (written at the end)
     try {
       while (s.pos < s.list.length) {
         const x = s.list[s.pos];
+        if (s.saved && !savedRecOf(x.t3)) { s.pos++; continue; } // (unsaved since the page opened: left out of the counts)
         const ask = !s.api && !freshCheck(x.t3);
         if (ask) {
           if (asked >= budget) { s.halt = "batch"; break; }
@@ -9436,6 +9540,79 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (readAbort === ctl) readAbort = null;
     s.running = false;
     renderReadStatus();
+  }
+
+  // ---- the "saved" page (logged out) ----
+  // The posts you saved (savedPosts), the latest saved first, from what was noted: listing them
+  // asks Reddit nothing. Each row compares its latest known comment count (n) with the one when
+  // you last read it (c): "N new" when the count was asked for lately (readChecks, within
+  // READ_CHECK_TTL), else just "new comments" (an older count; it may have grown since). Asking
+  // is up to you: "check for new comments" in the box goes down the list READ_BATCH at a time,
+  // like the "read" page (the same box, pacing, stop and Esc: readStat.saved), and a peek at a
+  // row asks for that one. Logged in, your saves are Reddit's: this page sends you to its tab.
+  function savedList() {
+    return Object.entries(dataCache.savedPosts || {})
+      .filter(([k, r]) => /^t3_[a-z0-9]+$/i.test(k) && r && typeof r === "object")
+      .sort((a, b) => (b[1].at || 0) - (a[1].at || 0))
+      .map(([t3, rec]) => ({ t3, rec }));
+  }
+  function savedPostData(t3, rec) {
+    const h = freshCheck(t3);
+    if (h && h.d) return Object.assign({}, h.d, { saved: true });
+    return {
+      name: t3, id: t3.slice(3), title: rec.title || "(untitled)", permalink: rec.permalink || "/comments/" + t3.slice(3) + "/",
+      url: rec.url || rec.permalink || "", subreddit: rec.sr || "", author: rec.author || "[deleted]", created_utc: rec.created || 0,
+      num_comments: rec.n != null ? rec.n : rec.c || 0, domain: rec.domain || "", is_self: /^self\./i.test(rec.domain || ""),
+      over_18: !!rec.nsfw, link_flair_text: rec.flair || "", hide_score: true, score: 0, saved: true,
+    };
+  }
+  // A row on the saved page, brought up to date with what's known of its post now.
+  function paintSavedRow(t3) {
+    const row = document.querySelector(".orr-saved-page #siteTable > [id='thing_" + t3 + "']");
+    const rec = savedRecOf(t3);
+    if (!row || !rec) return;
+    const h = freshCheck(t3);
+    const cur = h && h.d ? h.d.num_comments || 0 : rec.n != null ? rec.n : rec.c || 0;
+    row.setAttribute("data-orr-seen", rec.c || 0);
+    row.setAttribute("data-comments", cur);
+    const a = row.querySelector(":scope > .entry a.comments");
+    if (a) a.textContent = cur === 1 ? "1 comment" : cur + " comments";
+    row.toggleAttribute("data-orr-stale", !(h && h.d));
+    row.classList.toggle("orr-saved-gone", !!(h && !h.d));
+    if (h && !h.d) row.title = "Deleted, removed or private (Reddit has no post here any more)";
+    markThreadNew(row.parentNode);
+  }
+  // A post's data asked for anyway (a peek): kept as a check's answer, and a saved one's count noted.
+  function noteCheckedPost(d) {
+    readChecks.set(d.name, { d, at: Date.now() });
+    noteSavedCount(d.name, d.num_comments || 0);
+    paintSavedRow(d.name);
+  }
+  async function loadSaved(url, firstLoad) {
+    hideGuard();
+    try { await fetchMe(); } catch (e) { /* logged out */ }
+    const name = myName();
+    if (name) { location.replace("/user/" + encodeURIComponent(name) + "/saved/"); return; } // (Reddit keeps your saves)
+    await ensureCss();
+    active = true; // before replaceBody(): see loadListing's comment on why
+    const list = savedList();
+    try {
+      replaceBody(buildSavedPage({ me: meCached, items: list.map((x) => savedPostData(x.t3, x.rec)) }), "saved — old reddit");
+    } catch (e) {
+      fallBack("couldn't build the saved page — " + String((e && e.message) || e).slice(0, 80));
+      unhideGuard();
+      return;
+    }
+    unhideGuard();
+    patchHeader();
+    const table = document.getElementById("siteTable");
+    list.forEach((x) => paintSavedRow(x.t3));
+    if (table) enhanceNewItems(table);
+    // (checked first: what was answered lately; then the rest, the latest saved first)
+    const order = list.slice().sort((a, b) => (freshCheck(a.t3) ? 0 : 1) - (freshCheck(b.t3) ? 0 : 1));
+    readStat = { list: order, pos: 0, n: order.length, checked: 0, shown: 0, gone: 0, failed: 0, untracked: 0,
+      running: false, halt: "", api: false, saved: true, span: null };
+    readBatch(0); // (counts what's known; asks nothing)
   }
 
   async function loadWiki(url, firstLoad) {
@@ -10322,15 +10499,110 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   }
 
   // ---- save / hide ----
+  function paintSaved(thing, on) {
+    if (on) thing.dataset.saved = "true"; else delete thing.dataset.saved;
+    thing.querySelectorAll(":scope > .entry .flat-list.buttons .orr-save").forEach((x) => { x.textContent = on ? "unsave" : "save"; });
+  }
+  // Saving logged out: Reddit keeps nothing for you then, so "save" on a post notes it here
+  // (savedPosts, in storage.local: kept until you unsave it, as Reddit keeps a logged-in save;
+  // in Options' export; "Clear read thread data" leaves it). It holds what the "saved" page
+  // needs to list the post without asking Reddit:
+  //   t3 → { at: when saved, title, url, sr, permalink, p (see threadPathOf), author, created,
+  //          domain, nsfw, flair, c: its comment count when you last read it,
+  //          n: the latest count seen (a check, a peek, a listing), nAt: when that was }
+  // Posts only: a comment's "save" still asks you to log in.
+  function savedRecOf(t3) {
+    const m = dataCache.savedPosts;
+    return (m && Object.prototype.hasOwnProperty.call(m, t3) && m[t3]) || null;
+  }
+  // Change savedPosts: fn(map) changes it in place (returns false when there's nothing to
+  // change). It runs on this page's copy now, then on what's stored, read again first (another
+  // tab may have changed it since).
+  function updateSaved(fn) {
+    fn(dataCache.savedPosts || (dataCache.savedPosts = {}));
+    recordQueue = recordQueue.then(async () => {
+      const cur = await api.storage.local.get({ savedPosts: null }).catch(() => ({}));
+      const m = (cur && cur.savedPosts) || {};
+      if (fn(m) === false) return;
+      await api.storage.local.set({ savedPosts: m });
+    }).catch(() => {});
+  }
+  function savedFromThing(thing) {
+    const t3 = thing.getAttribute("data-fullname");
+    const a = thing.querySelector(":scope > .entry a.title");
+    const permalink = thing.getAttribute("data-permalink") || "";
+    const c = parseInt(thing.getAttribute("data-comments") || "0", 10) || 0;
+    const now = Math.floor(nowMsNow() / 1000);
+    const rec = {
+      at: now, title: a ? a.textContent.replace(/\s+/g, " ").trim() : "", url: (a && a.getAttribute("href")) || permalink,
+      sr: thing.getAttribute("data-subreddit") || "", permalink,
+      author: thing.getAttribute("data-author") || "", created: parseInt(thing.getAttribute("data-created") || "0", 10) || 0,
+      domain: thing.getAttribute("data-domain") || "", nsfw: thing.getAttribute("data-nsfw") === "true",
+      flair: thing.getAttribute("data-flair") || "", c, n: c, nAt: now,
+    };
+    const p = threadPathKey(t3, permalink);
+    if (p) rec.p = p;
+    return rec;
+  }
+  function toggleLocalSave(thing) {
+    const t3 = thing.getAttribute("data-fullname");
+    if (!/^t3_[a-z0-9]+$/i.test(t3 || "")) return;
+    const was = !!savedRecOf(t3);
+    const first = !was && !Object.keys(dataCache.savedPosts || {}).length;
+    paintSaved(thing, !was);
+    const rec = was ? null : savedFromThing(thing);
+    updateSaved((m) => {
+      if (was) { if (!m[t3]) return false; delete m[t3]; }
+      else if (m[t3]) return false;
+      else m[t3] = Object.assign({}, rec);
+    });
+    if (readStat && readStat.saved && thing.closest(".orr-saved-page")) {
+      // (on the saved page the row stays, to save it again: the box's counts leave it out meanwhile)
+      const k = was ? -1 : 1, s = readStat, i = s.list.findIndex((x) => x.t3 === t3);
+      s.n += k;
+      if (i >= 0 && i < s.pos) { // (counted already)
+        const h = freshCheck(t3);
+        s.checked += k;
+        if (!h) s.failed += k;
+        else if (!h.d) s.gone += k;
+        else if (thing.classList.contains("orr-has-new")) s.shown += k;
+      }
+      renderReadStatus();
+    }
+    if (first) showToast("Saved in this browser: \"saved\" at the top lists it, until you unsave it.");
+  }
+  // Logged out, the posts you saved say "unsave" wherever they show (their data says "saved" only
+  // for Reddit's own saves, logged in).
+  function paintLocalSaved(scope) {
+    if (myName() || !dataCache.savedPosts) return;
+    (scope || document).querySelectorAll(".thing.link[data-fullname]").forEach((t) => {
+      const on = !!savedRecOf(t.getAttribute("data-fullname"));
+      if (on !== (t.dataset.saved === "true")) paintSaved(t, on);
+    });
+  }
+  // A saved post's comment count, seen somewhere (a check, a peek, a listing): noted as n, for the
+  // saved page's "new comments". read: you've just read it, so c moves up too.
+  function noteSavedCount(t3, count, read) {
+    const r = savedRecOf(t3);
+    if (!r || typeof count !== "number" || (!read && count === r.n)) return;
+    const now = Math.floor(nowMsNow() / 1000);
+    updateSaved((m) => {
+      const x = m[t3];
+      if (!x) return false;
+      x.n = count;
+      x.nAt = now;
+      if (read) x.c = count;
+    });
+  }
   async function toggleSave(el) {
     const thing = thingOf(el);
-    if (!thing || (await needLogin("save"))) return;
+    if (!thing) return;
+    await fetchMe();
+    if (!myName() && meSure && thing.classList.contains("link")) { toggleLocalSave(thing); return; } // (logged out: see savedPosts)
+    if (await needLogin("save")) return;
     if (thing.dataset.orrSaving) return;
     const was = thing.dataset.saved === "true";
-    const paint = (on) => {
-      if (on) thing.dataset.saved = "true"; else delete thing.dataset.saved;
-      thing.querySelectorAll(":scope > .entry .flat-list.buttons .orr-save").forEach((x) => { x.textContent = on ? "unsave" : "save"; });
-    };
+    const paint = (on) => paintSaved(thing, on);
     paint(!was);
     thing.dataset.orrSaving = "1";
     try {
@@ -11587,10 +11859,11 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
         });
       }
       if ((changes.filters || changes.favoriteSubs || changes.userTags || changes.threadVisits ||
-           changes.subPrefs || changes.keyBindings || changes.userVotes) && active) {
+           changes.subPrefs || changes.keyBindings || changes.userVotes || changes.savedPosts) && active) {
         loadData().then((d) => {
           dataCache = d;
           if (changes.threadVisits) markThreadNew(document); // refresh "N new" badges + orr-has-new
+          if (changes.savedPosts) paintLocalSaved(document); // (saved or unsaved in another tab)
           applyFilters(document);
           patchSrBar();
           document.querySelectorAll("a.author[data-orr-tagged]").forEach((a) => delete a.dataset.orrTagged);

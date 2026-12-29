@@ -45,15 +45,26 @@ What it does:
   They're plain text here. Switch **Remove Reddit's added search links** off to get them back;
   either way they keep Reddit's `<search-telemetry-tracker>` wrapper, so other add-ons that
   look for it (such as Reddit AI Link Remover) still find them.
-- **Read threads with new comments** — **read** in the top bar lists the threads you opened
-  in the last 7 days that have new comments since, from every subreddit, most recently read
-  first, each with its "N new". "untrack" drops one until you open it again. Logged out, the
-  threads are checked 20 at a time, about one a second ("check 20 more" for the next ones; Esc
-  or "stop" ends a batch), stopping early rather than use up Reddit's limit for the minute; a
-  box at the bottom shows how far it has got. Each check is one request, at the thread's full
-  address as recorded when you opened it (a thread opened with an older version of the add-on
-  takes two the first time it's checked: Reddit redirects its short address, and the check
-  then records the full one).
+- **Saving logged out** — **save** under a post works without an account too: the post is kept
+  in this browser until you unsave it (Options' **Export** includes it; "Clear read thread data"
+  doesn't touch it). **saved** in the top bar lists them, the latest saved first, without asking
+  Reddit anything. A post whose comment count was seen to grow since you last read it says "new
+  comments"; **check for new comments** asks Reddit (20 at a time, like the "read" page below),
+  and then it says how many ("5 new"). A peek at a post asks for that one too. Logged in, saving
+  is Reddit's own, and **saved** opens your profile's saved tab.
+- **Read threads with new comments** — **read**, after a subreddit's sort tabs, lists the
+  threads you opened there in the last 7 days that have new comments since, most recently read
+  first, each with its "N new"; it checks as you open it. "all subreddits" beside it (`/read/`)
+  does the same for every subreddit, checking only when you ask. "untrack" drops one until you
+  open it again. Logged out, a subreddit's read page first looks for its threads in the
+  subreddit's own first page (free if you just came from it, else about two requests for 25
+  posts), then checks the rest 20 at a time, about one a second ("check 20 more" for the next
+  ones; Esc or "stop" ends a batch), stopping early rather than use up Reddit's limit; a box at
+  the bottom shows how far it has got. A thread opened with an older version of the add-on
+  shows only on the "all subreddits" page (its record doesn't say where it is). Each check is
+  one request, at the thread's full address as recorded when you opened it (such an older
+  thread takes two the first time it's checked: Reddit redirects its short address, and the
+  check then records the full one).
 - **User tags & hover cards** — colored labels on users; hover a name or subreddit
   for a quick info card. On a subreddit (or a combined `r/a+b`), hover its name at the
   top to make the sort you're looking at its default ("make **top (past week)** the

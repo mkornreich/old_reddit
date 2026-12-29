@@ -75,7 +75,7 @@
     const s = await areaGet(syncArea(), { filters: null, favoriteSubs: null });
     const l = await areaGet(api.storage.local, {
       filters: null, favoriteSubs: null, userTags: null, threadVisits: null, visitedPosts: null, subVisits: null, seenPosts: null, collapsedComments: null,
-      commentSorts: null, recentSubs: null, subPrefs: null, keyBindings: null, ui: null, userVotes: null,
+      commentSorts: null, recentSubs: null, subPrefs: null, keyBindings: null, ui: null, userVotes: null, savedPosts: null,
     });
     return {
       filters: s.filters || l.filters || { subreddits: [], users: [], domains: [], keywords: [], flairs: [], highlights: [] },
@@ -92,6 +92,7 @@
       keyBindings: l.keyBindings || {}, // action -> key (overrides defaults)
       ui: l.ui || {},                   // numeric UI prefs: {contentWidth,fontSize,videoSpeed,videoVolume}
       userVotes: l.userVotes || {},     // your net votes per user (RES "vote weight"): name(lowercase) -> net
+      savedPosts: l.savedPosts || {},   // threads saved logged out, until unsaved: t3 -> {at, title, sr, permalink, p, c, n, …} (rebuild.js)
     };
   }
 
@@ -207,9 +208,18 @@
 
   // The add-on's own "read" page (not a Reddit page; new Reddit answers it with its "page not
   // found"): threads you read lately that have new comments since.
+  // Also a subreddit's own ("read" beside its sort tabs): /r/<sub>/read/ — its threads only.
   function isReadRoute(loc) {
     const pathname = loc && loc.pathname != null ? loc.pathname : String(loc || "");
-    return /^\/read\/?$/.test(pathname) ? { scope: "read", basePath: "/read" } : null;
+    if (/^\/read\/?$/.test(pathname)) return { scope: "read", basePath: "/read" };
+    const m = /^\/r\/([A-Za-z0-9_]+)\/read\/?$/.exec(pathname);
+    return m && !/^(all|popular)$/i.test(m[1]) ? { scope: "read", sub: m[1], basePath: "/r/" + m[1] + "/read", homeBase: "/r/" + m[1] } : null;
+  }
+  // The add-on's own "saved" page, logged out (logged in it's your profile's saved tab): the
+  // threads you saved, kept until you unsave them.
+  function isSavedRoute(loc) {
+    const pathname = loc && loc.pathname != null ? loc.pathname : String(loc || "");
+    return /^\/saved\/?$/.test(pathname) ? { scope: "saved", basePath: "/saved" } : null;
   }
 
   // Reddit Answers (/answers/…) — not an old-reddit feature and not rebuildable
@@ -268,6 +278,6 @@
   globalThis.ORR = {
     api, DEFAULTS, SORTS_SUB, SORTS_FRONT, USER_SECTIONS,
     getPrefs, setPrefs, getData, isListingRoute, isCommentsRoute, isUserRoute, isSearchRoute, isAnswersRoute, isWikiRoute,
-    isMessageRoute, isReadRoute, mediaImageUrl, videoPageId, withoutChallenge,
+    isMessageRoute, isReadRoute, isSavedRoute, mediaImageUrl, videoPageId, withoutChallenge,
   };
 })();
