@@ -1,6 +1,6 @@
 # Privacy Policy — Old Reddit
 
-_Last updated: 2026-12-14_
+_Last updated: 2026-12-29_
 
 **Old Reddit** ("the extension") does **not collect, store, transmit, sell, or
 share any personal data.** It has no analytics, no tracking, no accounts, and no
@@ -26,7 +26,10 @@ settings sync for your settings, favorites and filters):
   **favorite subreddits**, **per-subreddit preferences** and **user tags** (labels you
   attach to Reddit usernames);
 - a tally of **your own votes per Reddit user** (e.g. "+3"), shown next to their
-  name — counted from votes you cast through the extension (logged in only).
+  name — counted from votes you cast through the extension (logged in only);
+- the **posts you save while logged out** (their title, address, subreddit, author and
+  flair, when you saved them, and their comment counts as last read and last seen, for
+  "new comments"), until you unsave them. Saves you make while logged in are Reddit's.
 
 **Records of what you read**, used only to show them back to you on Reddit's pages:
 which comment threads and posts you've opened (with timestamps and comment counts, to
@@ -41,7 +44,7 @@ the "over 18?" question.
   settings.
 - **While you're logged out**, they're kept only in the browser session's memory
   (`storage.session`) and are **gone when you close the browser**. Nothing about your
-  logged-out browsing is written to disk. (Records an earlier version saved while you
+  logged-out browsing is written to disk, except the posts you choose to save (above). (Records an earlier version saved while you
   were logged out are moved there the first time the extension sees you logged out,
   so they're gone at the end of that session.)
 - **Exception, only if you opt in:** with **Keep read threads and subreddit visits while

@@ -50,12 +50,14 @@ What it does:
   doesn't touch it). **saved** in the top bar lists them, the latest saved first, without asking
   Reddit anything. A post whose comment count was seen to grow since you last read it says "new
   comments"; **check for new comments** asks Reddit (20 at a time, like the "read" page below),
-  and then it says how many ("5 new"). A peek at a post asks for that one too. Logged in, saving
+  and then it says how many ("5 new"). A peek at a post asks for that one too. Filters and "hide
+  read posts" don't apply there. Logged in, saving
   is Reddit's own, and **saved** opens your profile's saved tab.
 - **Read threads with new comments** — **read**, after a subreddit's sort tabs, lists the
   threads you opened there in the last 7 days that have new comments since, most recently read
   first, each with its "N new"; it checks as you open it. "all subreddits" beside it (`/read/`)
-  does the same for every subreddit, checking only when you ask. "untrack" drops one until you
+  does the same for every subreddit (nothing is checked by itself while it has recent answers to
+  show). "untrack" drops one until you
   open it again. Logged out, a subreddit's read page first looks for its threads in the
   subreddit's own first page (free if you just came from it, else about two requests for 25
   posts), then checks the rest 20 at a time, about one a second ("check 20 more" for the next

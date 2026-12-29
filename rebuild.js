@@ -3909,7 +3909,9 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   function applyFilters(scope) {
     // Never filter on a comments page — the single #siteTable .thing.link is the
     // post the user deliberately opened; hiding it (and a "1 hidden" banner) is wrong.
-    if (document.querySelector(".commentarea")) { const b = document.getElementById("orr-filtered-bar"); if (b) b.remove(); return; }
+    // Nor on the "saved" page: you picked those posts yourself ("Hide posts you've read" would
+    // hide each one you had read, i.e. most of them).
+    if (document.querySelector(".commentarea, .orr-saved-page")) { const b = document.getElementById("orr-filtered-bar"); if (b) b.remove(); return; }
     const f = dataCache.filters || {};
     const kw = compileRegexes(f.keywords);
     const hl = compileRegexes(f.highlights);
@@ -4160,7 +4162,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (document.querySelector(".commentarea")) return; // listings only — never badge the opened post
     const root = scope && scope.querySelectorAll ? scope : document;
     const onSaved = !!document.querySelector(".orr-saved-page");
-    root.querySelectorAll("#siteTable .thing.link[data-fullname]").forEach((p) => {
+    const sel = "#siteTable .thing.link[data-fullname]";
+    (root.matches && root.matches(sel) ? [root] : root.querySelectorAll(sel)).forEach((p) => { // (or just one row)
       const t3 = p.getAttribute("data-fullname");
       const rec = dataCache.threadVisits[t3];
       const own = p.getAttribute("data-orr-seen");
@@ -6977,7 +6980,6 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     markShownRead(scope || document); // (inbox pages only)
     markVisited(scope || document);
     markThreadNew(scope || document);
-    paintLocalSaved(scope || document);
     applyFilters(scope || document);
     watchSeen(scope || document);
     sizeListingColumns();
@@ -9561,18 +9563,20 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   function savedPostData(t3, rec) {
     const h = freshCheck(t3);
     if (h && h.d) return Object.assign({}, h.d, { saved: true });
+    // (the record may come from an imported file: only web addresses, never e.g. javascript:)
+    const permalink = /^\/(?!\/)/.test(rec.permalink || "") ? rec.permalink : "/comments/" + t3.slice(3) + "/";
     return {
-      name: t3, id: t3.slice(3), title: rec.title || "(untitled)", permalink: rec.permalink || "/comments/" + t3.slice(3) + "/",
-      url: rec.url || rec.permalink || "", subreddit: rec.sr || "", author: rec.author || "[deleted]", created_utc: rec.created || 0,
+      name: t3, id: t3.slice(3), title: rec.title || "(untitled)", permalink,
+      url: /^(https?:\/\/|\/(?!\/))/i.test(rec.url || "") ? rec.url : permalink, subreddit: rec.sr || "", author: rec.author || "[deleted]", created_utc: rec.created || 0,
       num_comments: rec.n != null ? rec.n : rec.c || 0, domain: rec.domain || "", is_self: /^self\./i.test(rec.domain || ""),
       over_18: !!rec.nsfw, link_flair_text: rec.flair || "", hide_score: true, score: 0, saved: true,
     };
   }
   // A row on the saved page, brought up to date with what's known of its post now.
   function paintSavedRow(t3) {
-    const row = document.querySelector(".orr-saved-page #siteTable > [id='thing_" + t3 + "']");
+    const row = document.getElementById("thing_" + t3);
     const rec = savedRecOf(t3);
-    if (!row || !rec) return;
+    if (!row || !rec || !row.closest(".orr-saved-page")) return;
     const h = freshCheck(t3);
     const cur = h && h.d ? h.d.num_comments || 0 : rec.n != null ? rec.n : rec.c || 0;
     row.setAttribute("data-orr-seen", rec.c || 0);
@@ -9582,7 +9586,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     row.toggleAttribute("data-orr-stale", !(h && h.d));
     row.classList.toggle("orr-saved-gone", !!(h && !h.d));
     if (h && !h.d) row.title = "Deleted, removed or private (Reddit has no post here any more)";
-    markThreadNew(row.parentNode);
+    markThreadNew(row); // (this one: the page may list hundreds)
   }
   // A post's data asked for anyway (a peek): kept as a check's answer, and a saved one's count noted.
   function noteCheckedPost(d) {
@@ -10444,7 +10448,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   function applyLoginState(scope) {
     const me = myName();
     document.documentElement.classList.toggle("orr-logged-in", !!me);
-    if (!me) return;
+    if (!me) { paintLocalSaved(scope); return; }
     const lc = me.toLowerCase();
     const root = scope && scope.querySelectorAll ? scope : document;
     const mark = (t) => t.classList.toggle("orr-mine", (t.getAttribute("data-author") || "").toLowerCase() === lc);
@@ -10568,7 +10572,8 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   // needs to list the post without asking Reddit:
   //   t3 → { at: when saved, title, url, sr, permalink, p (see threadPathOf), author, created,
   //          domain, nsfw, flair, c: its comment count when you last read it,
-  //          n: the latest count seen (a check, a peek, a listing), nAt: when that was }
+  //          n: the latest count seen (a check, a peek, a listing) }
+  // Not when you last saw or read it: that would be a record of logged-out reading, on disk.
   // Posts only: a comment's "save" still asks you to log in.
   function savedRecOf(t3) {
     const m = dataCache.savedPosts;
@@ -10597,7 +10602,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
       sr: thing.getAttribute("data-subreddit") || "", permalink,
       author: thing.getAttribute("data-author") || "", created: parseInt(thing.getAttribute("data-created") || "0", 10) || 0,
       domain: thing.getAttribute("data-domain") || "", nsfw: thing.getAttribute("data-nsfw") === "true",
-      flair: thing.getAttribute("data-flair") || "", c, n: c, nAt: now,
+      flair: thing.getAttribute("data-flair") || "", c, n: c,
     };
     const p = threadPathKey(t3, permalink);
     if (p) rec.p = p;
@@ -10631,9 +10636,10 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (first) showToast("Saved in this browser: \"saved\" at the top lists it, until you unsave it.");
   }
   // Logged out, the posts you saved say "unsave" wherever they show (their data says "saved" only
-  // for Reddit's own saves, logged in).
+  // for Reddit's own saves, logged in). Not before Reddit has said that you are logged out: until
+  // then the posts may be yours, saved there.
   function paintLocalSaved(scope) {
-    if (myName() || !dataCache.savedPosts) return;
+    if (myName() || !meSure || !dataCache.savedPosts) return;
     (scope || document).querySelectorAll(".thing.link[data-fullname]").forEach((t) => {
       const on = !!savedRecOf(t.getAttribute("data-fullname"));
       if (on !== (t.dataset.saved === "true")) paintSaved(t, on);
@@ -10644,12 +10650,11 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   function noteSavedCount(t3, count, read) {
     const r = savedRecOf(t3);
     if (!r || typeof count !== "number" || (!read && count === r.n)) return;
-    const now = Math.floor(nowMsNow() / 1000);
+    if (count === r.n && count === r.c) return; // (known: nothing to write)
     updateSaved((m) => {
       const x = m[t3];
       if (!x) return false;
       x.n = count;
-      x.nAt = now;
       if (read) x.c = count;
     });
   }
