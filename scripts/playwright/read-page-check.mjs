@@ -1,18 +1,18 @@
-// PR #42 (dirkaw): the "read" page (/read/, the add-on's own; "read" in the top bar): threads you
+// PR #42 (dirkaw): the "read" page (/read/, the add-on's own; since the saved page, "saved" has its
+// place in the top bar, so a link to /read/ is put in the page here): threads you
 // read in the last 7 days that have new comments since, from every subreddit, most recently read
 // first. Firefox (CHROMIUM=1: Chromium).
 // A. Logged out, real Reddit. Five read records are set in the session's memory (as if read an
 //    hour or less ago): three busy r/AskReddit threads with fewer comments than now, one with more
 //    (no new comments), one thread that doesn't exist; plus one read 8 days ago (not counted).
-//    1. /r/…'s top bar has "read"; /read/ opened afresh (Reddit's "page not found") is rebuilt, with
-//       "read" marked; beside "read threads" in the header, "5 threads read in this browser
+//    1. /r/…'s top bar has "saved", not "read"; /read/ opened afresh (Reddit's "page not found") is rebuilt; beside "read threads" in the header, "5 threads read in this browser
 //       session", its hover text explaining the session-only records; the box at the bottom says
 //       how far the checks have got, then the result ("All 5 checked · 3 with new comments · …");
 //    2. the three are listed, most recently read first, each with "N new" and "untrack";
 //    3. "untrack" removes the row and the record, and the box and the header count one fewer;
 //    4. a row's thread opened in-page, then Back: that thread is gone from the page (its record holds
 //       today's count), the other row stays, and nothing is asked again (answers kept 30 minutes);
-//    5. "read" in a listing's top bar opens the page in-page, from the answers it has (issue #43: a
+//    5. a link to /read/ in a listing opens the page in-page, from the answers it has (issue #43: a
 //       return visit asks nothing by itself; "check N more" would).
 // B. A stand-in login (me.json answered here) and Reddit's /api/info answered here: one request
 //    checks all three records, no thread page is read; one is listed ("4 new"), one has no new
@@ -128,7 +128,7 @@ const box = () => page.evaluate(() => {
   const c = document.querySelector(".orr-read-count"); // (beside "read threads" in the header)
   return b ? { text: b.textContent, busy: b.classList.contains("orr-busy"), count: c ? c.textContent : "", title: c ? c.title : "" } : null;
 });
-const readLink = () => page.evaluate(() => { const a = Array.from(document.querySelectorAll("#sr-header-area a")).find((x) => x.textContent === "read"); return a ? { href: a.getAttribute("href"), selected: a.classList.contains("selected") } : null; });
+const barLink = (label) => page.evaluate((label) => { const a = Array.from(document.querySelectorAll("#sr-header-area a")).find((x) => x.textContent === label); return a ? { href: a.getAttribute("href"), selected: a.classList.contains("selected") } : null; }, label);
 
 // ---------------- A. logged out
 let profile = fs.mkdtempSync(path.join(os.tmpdir(), "orr-read-"));
@@ -144,8 +144,8 @@ if (await page.evaluate(() => /Prove your humanity/i.test(document.body.innerTex
   console.log("NOT TESTED: Reddit showed its CAPTCHA (never solve it)"); await ctx.close(); process.exit(1);
 }
 await page.waitForTimeout(1500);
-const rl = await readLink();
-ok(rl && rl.href === "/read/" && !rl.selected, `1. a subreddit's top bar has "read" (${JSON.stringify(rl)})`);
+const sl = await barLink("saved"), rl = await barLink("read");
+ok(sl && sl.href === "/saved/" && !sl.selected && !rl, `1. a subreddit's top bar has "saved", not "read" (${JSON.stringify({ sl, rl })})`);
 const busy = await page.evaluate(() => Array.from(document.querySelectorAll("#siteTable > .thing.link:not(.stickied)")).map((t) => ({ id: t.getAttribute("data-fullname"), c: +t.getAttribute("data-comments") || 0 })).filter((x) => x.c >= 20));
 if (busy.length < 5) { console.log("NOT TESTED: fewer than 5 r/AskReddit threads with 20+ comments", busy.length); await ctx.close(); process.exit(1); }
 const [A, B, C, D, F] = busy;
@@ -163,11 +163,10 @@ await page.waitForTimeout(1500);
 const early = await box();
 const took = await waitDone();
 const done = await box();
-const rl2 = await readLink();
 await page.screenshot({ path: path.join(outDir, "read-page.png") }).catch(() => {});
 console.log("box while checking:", JSON.stringify(early), "| done after", took, "ms:", JSON.stringify(done), "| thread pages asked:", threadAsks);
-ok(await page.evaluate(() => document.documentElement.classList.contains("orr-rebuilt") && /read threads/.test(document.title)) && rl2 && rl2.selected,
-  `1. /read/ opened afresh is rebuilt, with "read" marked in the top bar (${JSON.stringify(rl2)})`);
+ok(await page.evaluate(() => document.documentElement.classList.contains("orr-rebuilt") && /read threads/.test(document.title)),
+  `1. /read/ opened afresh is rebuilt`);
 ok(!!early && (early.busy ? /^Checking… \d of 5 checked · \d with new comments/.test(early.text) : true),
   `1. while checking, the box says how far it has got ("${early && early.text}")`);
 ok(!!done && /^All 5 checked · 3 with new comments · 1 (deleted or private|couldn't be checked)$/.test(done.text),
@@ -199,12 +198,12 @@ r = await rows();
 ok(JSON.stringify(r.map((x) => x.id)) === JSON.stringify([B.id]) && threadAsks === 0,
   `4. Back from A's thread: A is gone, B stays (${JSON.stringify(r.map((x) => x.id))}), nothing asked again (${threadAsks} thread pages)`);
 
-// 5. "read" in a listing's top bar, in-page
+// 5. a link to /read/ in a listing, in-page
 await page.goto(R + "/r/pics/", { waitUntil: "domcontentloaded", timeout: 45000 }).catch(() => {});
 await page.waitForSelector("html.orr-rebuilt #siteTable .thing.link", { timeout: 40000 }).catch(() => {});
 await page.waitForTimeout(1000);
 await page.evaluate(() => { window.__orrSameDoc = 1; });
-await page.click("#sr-header-area a:text-is('read')").catch(() => {});
+await page.evaluate((() => { const a = document.createElement("a"); a.href = "/read/"; a.id = "orr-test-read"; a.textContent = "read"; document.querySelector("#siteTable").prepend(a); a.click(); })).catch(() => {});
 await page.waitForFunction(() => location.pathname === "/read/", null, { timeout: 20000 }).catch(() => {});
 await waitRebuilt(".orr-read-status");
 await waitDone(30000);
@@ -212,7 +211,7 @@ r = await rows();
 const same = await page.evaluate(() => window.__orrSameDoc === 1);
 // (a fresh page asks again; A, a busy thread, may have new comments since you opened it)
 ok(same && r.some((x) => x.id === B.id) && !r.some((x) => x.id === C.id || x.id === D.id) && r.every((x) => x.id === B.id || (x.id === A.id && /^\d+ new$/.test(x.isNew))),
-  `5. "read" in r/pics's top bar opens it in-page (${same}), listing B and not the untracked C (${JSON.stringify(r)})`);
+  `5. a link to /read/ in r/pics opens it in-page (${same}), listing B and not the untracked C (${JSON.stringify(r)})`);
 await ctx.close();
 fs.rmSync(profile, { recursive: true, force: true });
 

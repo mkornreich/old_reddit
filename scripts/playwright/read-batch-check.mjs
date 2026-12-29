@@ -11,8 +11,8 @@
 //  4. Reddit's allowance low (x-ratelimit-remaining under the add-on's reserve): the batch stops
 //     after that answer; the box counts down to the reset ("more in 1:14 min"), every second, with
 //     no "check more" link until then.
-//  5. A thread read since (opened in-page; it now heads the list, never checked), then "read" in the
-//     top bar: what was answered lately shows at once, without asking; "check 20 more" for the rest.
+//  5. A thread read since (opened in-page; it now heads the list, never checked), then a link to
+//     /read/ put in the page (the top bar has "saved" in its place now): what was answered lately shows at once, without asking; "check 20 more" for the rest.
 //   node read-batch-check.mjs <ext-dir> <out-dir>     Exits non-zero on failure.
 import "./hidden-display.mjs"; // keep browser windows off the desktop (Wayland)
 import { firefox, chromium } from "playwright";
@@ -212,7 +212,7 @@ await page.waitForTimeout(2000);
 const visits = (((await store(ctx, "session", "get", ["threadVisits"])) || {}).threadVisits) || {};
 const v44 = visits["t3_rb044"];
 const asked5 = asks.length;
-await page.evaluate(() => { const a = Array.from(document.querySelectorAll("#sr-header-area a")).find((x) => x.textContent === "read"); if (a) a.click(); });
+await page.evaluate(() => { const a = document.createElement("a"); a.href = "/read/"; a.id = "orr-test-read"; a.textContent = "read"; (document.querySelector("#siteTable") || document.body).prepend(a); a.click(); });
 await page.waitForFunction(() => location.pathname === "/read/" && document.querySelector(".orr-read-status"), null, { timeout: 40000 }).catch(() => {});
 await page.waitForTimeout(3000);
 b = await box(); r = await rows();
