@@ -374,7 +374,7 @@ for (const f of files.filter(isSearch)) {
   check("search results parse", r.n >= 3 && !r.bad.length, JSON.stringify(r.bad));
   check("search results carry vote / comment counts", r.counted >= r.n / 2, r.counted + " of " + r.n);
   searchThumbs += r.thumbs;
-  check("search results build (no empty domain)", /class="thing /.test(r.items) && !/\(<a href="\/domain\/\/">/.test(r.items) && r.page > 0);
+  check("search results build (no empty domain, no /domain/ link)", /class="thing /.test(r.items) && !/<span class="domain">\((<[^>]*>)*\)/.test(r.items) && !/href="\/domain\//.test(r.items) && r.page > 0);
   check("search results continue on a partial", !!r.next && /^\/svc\/shreddit\/(r\/[^/]+\/)?search\/\?/.test(r.next), r.next);
 }
 if (files.some(isSearch)) check("search results carry thumbnails", searchThumbs > 0, searchThumbs + " thumbnails");
