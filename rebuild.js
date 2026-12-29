@@ -606,7 +606,7 @@
       `<p class="title">` +
       `<a class="title may-blank" href="${esc(linkHref)}" tabindex="1">${esc(d.title)}</a>` +
       flairHtml + spoilerTag + nsfwTag +
-      (d.domain ? ` <span class="domain">(<a href="/domain/${esc(d.domain)}/">${esc(d.domain)}</a>)</span>` : "") +
+      (d.domain ? ` <span class="domain">(<span>${esc(d.domain)}</span>)</span>` : "") + // (plain text: Reddit no longer has the /domain/… page old reddit linked it to)
       `</p>` +
       expBtn + // (old reddit's place: under the title, the tagline beside it)
       // (time/author can be unknown: a logged-out sticky comes from a highlight card that carries neither)
@@ -2622,6 +2622,9 @@
   const ENHANCE_CSS = `
 .usertext-body .md img, .usertext-body .md video { max-width:100%; height:auto; }
 .orr-locked { color:#888; }
+/* a post's (domain): old reddit's look for its link there, which is plain text here (a long one is cut, hover shows it all) */
+.domain > span { display:inline-block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; vertical-align:middle; max-width:19em; }
+.domain > span:hover { max-width:none; }
 .orr-poll { margin:6px 0 4px; max-width:500px; font-size:small; }
 .orr-poll-title { font-weight:bold; color:#555; margin-bottom:3px; }
 .orr-poll-options { list-style:none; margin:0; padding:0; }
