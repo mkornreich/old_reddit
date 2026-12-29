@@ -206,8 +206,8 @@ for (let i = 1; i <= 8; i++) {
   const r = await pressN("n #" + i);
   if (r.searchLoads) searched = true;
   if (r.searchLoads && r.jumpedToNew) { found = true; break; }
-  if (!r.jumpedToNew && !/press n again|No more new|No new comments|limiting/.test(r.toast)) fails.push(`n #${i}: no jump and no message (toast ${JSON.stringify(r.toast)})`);
-  if (/No more new|No new comments|limiting/.test(r.toast)) break;
+  if (!r.jumpedToNew && !/press n again|No more new|No new comments|limiting|Paused/.test(r.toast)) fails.push(`n #${i}: no jump and no message (toast ${JSON.stringify(r.toast)})`);
+  if (/No more new|No new comments|limiting|Paused/.test(r.toast)) break;
 }
 checkPacing(t1);
 console.log(`search ran: ${searched}, found a new comment behind "load more": ${found}, 429s so far: ${n429}`);

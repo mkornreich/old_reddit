@@ -2352,6 +2352,7 @@
   }
   function sideLeft(side) { const s = rlState[side]; return s.left != null && nowMsNow() < s.resetAt ? s.left : Infinity; }
   function sideLow(side) { return sideLeft(side) < RL_RESERVE[side]; }
+  function waitText(sec) { return sec < 60 ? sec + " s" : Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0") + " min"; }
   function oldSiteOut() { return sideLeft("api") < 1; }
   function oldSiteLow() { return sideLow("api"); }
   async function rlWait(side) {
@@ -6237,6 +6238,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (target.classList.contains("collapsed")) { const ex = target.querySelector(":scope > .entry .expand"); if (ex) ex.click(); }
     target.scrollIntoView({ block: "start", behavior: SB });
     flash(target);
+    return target;
   }
   // Bulk collapse helpers (transient view state, like auto-collapse — not persisted).
   function collapseThing(thing, collapse) {
@@ -9730,7 +9732,35 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
   const BRANCH_SEARCH_LOADS = 3; // per visit to a folded branch, so one deep branch can't eat the press
   let newSearch = null; // the running search: { area, used, rl, stopped, tried, spent }
   function searchOver(s) {
-    return s.stopped || !s.area.isConnected || s.used >= N_SEARCH_LOADS || rlLast429 !== s.rl;
+    return s.stopped || !s.area.isConnected || s.used >= N_SEARCH_LOADS || rlLast429 !== s.rl || !!s.limited;
+  }
+  // Reddit's allowance for the search's loads: low (its RL_RESERVE kept for your own clicks, as on
+  // the read page), or a refusal still being waited out. → ms until it's renewed (0: go on).
+  function nWaitMs(side) {
+    const st = rlState[side], now = nowMsNow();
+    if (st.left != null && now < st.resetAt) return sideLow(side) ? st.resetAt - now : 0; // (Reddit said how much is left, and until when)
+    return st.last429 && st.last429 !== rlOver ? Math.max(0, st.last429 + 60000 - now) : 0; // (refused without saying: a minute, as before)
+  }
+  function nSide() { // the side the search's next load would use
+    const c = searchCandidates()[0];
+    const a = c && (c.matches("a.orr-more") ? c : c.querySelector("a.orr-more"));
+    return a ? moreSide(a) : myName() ? "api" : "site";
+  }
+  // The search paused for Reddit's limit: count down to when it's renewed, every second, like the
+  // read page (Esc closes it). Pressing n meanwhile shows it again.
+  let nWaitTimer = 0;
+  function nWaitToast(side) {
+    clearTimeout(nWaitTimer);
+    const area = document.querySelector(".commentarea");
+    const tick = () => {
+      nWaitTimer = 0;
+      if (!area || !area.isConnected) return;
+      const ms = nWaitMs(side);
+      if (ms <= 0) { showToast("Reddit's rate limit is renewed: press n to keep searching for new comments."); return; }
+      showToast("Paused so that Reddit's rate limit is not exceeded: press n to keep searching in " + waitText(Math.ceil(ms / 1000)));
+      nWaitTimer = setTimeout(tick, 1000);
+    };
+    tick();
   }
   // One paced load; false once the search should stop.
   async function searchLoad(s, stub) {
@@ -9738,6 +9768,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     if (searchOver(s)) return false;
     await searchGate();
     if (searchOver(s) || !stub.isConnected) return false;
+    if (nWaitMs(moreSide(stub)) > 0) { s.limited = moreSide(stub); return false; }
     s.used++;
     showToast("Loading more comments to find new ones… (" + s.used + "/" + N_SEARCH_LOADS + ") — Esc stops");
     try { await handleMore(stub, true, true); } catch (e) { /* a failed batch just counts */ }
@@ -9774,8 +9805,27 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     clampReadBodies();
   }
 
+  // The new comment "n" went to last. Near the end of the page the window can't take it to the
+  // top, so it stayed "below" and every press went back to it, never loading more (2026-12-28).
+  // While it's still on screen, it counts as passed, and so do the new comments before it (on
+  // screen too, and "n" went past them): the next is one after it. (Not "while the window is at
+  // the end": a search that loaded more but found nothing new makes the page longer, and they
+  // counted again.) Scroll it off the screen, and the top of the window is the mark again.
+  let nLast = null;
+  function nPassed(t) {
+    if (!nLast || !nLast.isConnected || nLast.offsetParent === null) return false;
+    const top = nLast.getBoundingClientRect().top;
+    if (top < -4 || top >= window.innerHeight) return false;
+    return t === nLast || !!(nLast.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_PRECEDING);
+  }
+  function newAhead(els) { return els.filter((t) => !nPassed(t)); }
+  function jumpNew(els) {
+    const t = jumpComment(1, els);
+    if (t) nLast = t;
+    return t;
+  }
   function newBelow() {
-    return newComments().some((t) => t.offsetParent !== null && t.getBoundingClientRect().top > 4);
+    return newComments().some((t) => t.offsetParent !== null && t.getBoundingClientRect().top > 4 && !nPassed(t));
   }
   // Stubs and read-folded branches (that still hide stubs) at or below the top of
   // the window, in page order — or above it, with above = true.
@@ -9792,6 +9842,7 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     return out;
   }
   function stopNewSearch() {
+    if (nWaitTimer) { clearTimeout(nWaitTimer); nWaitTimer = 0; hideToast(); if (!newSearch) return true; }
     if (!newSearch) return false;
     newSearch.stopped = true;
     hideToast();
@@ -9801,9 +9852,15 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     const area = document.querySelector(".commentarea");
     if (!area) return;
     const els = newComments();
-    if (newBelow() || !area.classList.contains("orr-visited-before")) { jumpComment(1, els); return; }
+    if (newBelow() || !area.classList.contains("orr-visited-before")) {
+      const ahead = newAhead(els);
+      jumpNew(ahead.length ? ahead : els.slice(0, 1));
+      return;
+    }
     if (newSearch) return; // already searching
-    const s = (newSearch = { area, used: 0, rl: rlLast429, stopped: false, tried: new Set(), spent: new Set() });
+    const side = nSide();
+    if (nWaitMs(side) > 0) { nWaitToast(side); return; } // (paused for Reddit's limit: how long, again)
+    const s = (newSearch = { area, used: 0, rl: rlLast429, stopped: false, tried: new Set(), spent: new Set(), limited: null });
     showToast("Loading more comments to find new ones…");
     let found = false;
     try {
@@ -9822,13 +9879,15 @@ html.orr-night #orr-skeleton .orr-sk-line { background:linear-gradient(90deg,#2a
     }
     if (!area.isConnected) { hideToast(); return; } // left the thread
     if (s.stopped) return;
-    if (found) { hideToast(); jumpComment(1, newComments()); return; }
-    if (rlLast429 !== s.rl) { showToast("Reddit is limiting how fast comments load — wait a minute, then press n to keep searching."); return; }
+    if (found) { hideToast(); jumpNew(newAhead(newComments())); return; }
+    if (s.limited || rlLast429 !== s.rl) { nWaitToast(s.limited || nSide()); return; }
     const more = searchCandidates().some((c) => !s.spent.has(c));
     showToast(more ? "No new comments in the next " + s.used + " loads — press n again to keep searching."
       : els.length ? "No more new comments below — back to the first one."
       : searchCandidates(true).length ? "No new comments below." : "No new comments in this thread.");
-    if (!more && els.length) jumpComment(1, els); // wraps to the first, like before
+    // wraps to the first, like before: the first itself (at the end of the page the last ones are
+    // still below the top, and jumpComment would pick one of them: n went back and forth between them)
+    if (!more && els.length) jumpNew(els.slice(0, 1));
   }
 
   // Auto-load "load more comments" stubs when they scroll into view — unless "Infinite
